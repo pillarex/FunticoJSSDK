@@ -49,7 +49,9 @@ export function normalizeError(err, mod) {
     isInventoryError: mod.InventoryError ? err instanceof mod.InventoryError : false,
     isGhostError: mod.GhostError ? err instanceof mod.GhostError : false,
     isCommunityGoalError: mod.CommunityGoalError ? err instanceof mod.CommunityGoalError : false,
+    isQuestError: mod.QuestError ? err instanceof mod.QuestError : false,
     code: err.Code,
+    reportId: err.ReportId,
     nextGoalId: err.NextGoalId,
     resetsAt: err.ResetsAt,
   };

@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 76842b576589) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 22c417399d43) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 /**
@@ -632,6 +632,8 @@ export interface CompletePracticeOptions {
     collected?: Record<string, number>;
     /** Send these events instead of what RecordEvent_Client recorded. */
     gameEvents?: string[];
+    /** Quest facts of this run (see ReportQuestFacts), sent signed with the result. */
+    facts?: QuestFact[];
 }
 /**
  * Hall of Fame leaderboard entry.
@@ -818,6 +820,11 @@ export interface CampaignLevelsViewModel extends CampaignProgressSummary {
  * A started level attempt. StartCampaignLevel returns and tracks one; CompleteCampaignLevel
  * consumes it.
  */
+/** Optional extras of CompleteCampaignLevel. */
+export interface CompleteCampaignLevelOptions {
+    /** Quest facts of this run (see ReportQuestFacts), sent signed with the result. */
+    facts?: QuestFact[];
+}
 export interface CampaignAttemptData {
     AttemptId: string;
     LevelId: string;
@@ -1634,6 +1641,8 @@ export interface CompleteGoalAttemptOptions {
      * leaderboard with GetCommunityGoalStrike.
      */
     strikeData?: string;
+    /** Quest facts of this attempt (see ReportQuestFacts), sent signed with the result. */
+    facts?: QuestFact[];
 }
 export interface GoalAttemptResult {
     AttemptId: string;
@@ -1751,6 +1760,160 @@ export interface WatchCommunityGoalOptions {
 export interface CommunityGoalWatch {
     stop(): void;
 }
+/** Machine-readable reasons a Quests or Loadout method can fail. Branch on these, never on message text. */
+export declare enum QuestErrorCode {
+    /** The game has no quests switched on. */
+    QuestsDisabled = "QuestsDisabled",
+    PlayerNotFound = "PlayerNotFound",
+    /** ClaimQuest: no quest with this id in the game's quests. */
+    QuestNotFound = "QuestNotFound",
+    /** ClaimQuest: the quest is not completed in that period (or it pays without a claim). */
+    NotClaimable = "NotClaimable",
+    /** ReportQuestFacts: the report was not signed with the game's key. */
+    InvalidSignature = "InvalidSignature",
+    /** Thrown before sending: a fact without a Key, a Value that is not a whole number of 0 or more, too many facts. */
+    InvalidFacts = "InvalidFacts",
+    /** SetLoadout: the game has no slot with this key. */
+    SlotNotFound = "SlotNotFound",
+    /** SetLoadout: the item does not go into this slot. */
+    ItemNotAllowed = "ItemNotAllowed",
+    /** SetLoadout: the player does not own the item. */
+    ItemNotOwned = "ItemNotOwned",
+    /** The game has no loadout slots. */
+    LoadoutDisabled = "LoadoutDisabled",
+    /** SetLoadout: the player's items could not be read just now. Try again. */
+    InventoryUnavailable = "InventoryUnavailable",
+    /** GetLoadouts: more than 100 players in one call. */
+    TooManyPlayers = "TooManyPlayers",
+    /** Another update of the same player is running. Try again. */
+    Busy = "Busy",
+    /** A guest called a method that needs a signed-in player. Quests are for signed-in players. */
+    GuestNotAllowed = "GuestNotAllowed",
+    /** The response carried no recognisable code, or the payload signer could not sign the report (nothing was sent). */
+    Unknown = "Unknown"
+}
+/** Error thrown by the Quests and Loadout methods. `instanceof QuestError` is reliable. */
+export declare class QuestError extends Error {
+    readonly Code: QuestErrorCode;
+    /** ReportQuestFacts: the id of the report that failed. Pass it as options.reportId to send it again. */
+    readonly ReportId: string | null;
+    constructor(code: QuestErrorCode, message: string, reportId?: string | null);
+}
+/**
+ * "rotating": a few quests drawn for each player for every period (today's orders). "list": every quest
+ * at once (career, streaks). "track": quests in order, one tier after another (ranks).
+ */
+export type QuestBoardKind = 'rotating' | 'list' | 'track';
+/** "Active": in progress. "Claimable": done, waiting for ClaimQuest. "Claimed": done and paid (or nothing to pay). */
+export type QuestState = 'Active' | 'Claimable' | 'Claimed';
+/** Where the rewards of a completion are. "None": the quest pays nothing. "Failed": they could not be delivered. */
+export type QuestDelivery = 'None' | 'Pending' | 'Delivered' | 'Failed';
+/** A reward as the game's quests describe it, for display. */
+export interface QuestReward {
+    /** Your own label of the kind of reward, if the quest sets one. */
+    Type: string | null;
+    Amount: number;
+    ItemId: number | null;
+    Name: string | null;
+}
+export interface QuestStateView {
+    Id: string;
+    Board: string;
+    Title: string | null;
+    Text: string | null;
+    /** Progress: the metric's value now. It can be past Need; clamp it yourself for a progress bar. */
+    Have: number;
+    Need: number;
+    State: QuestState;
+    /** The period the quest is counted in: "life", a day ("d20261204") or a week ("w20261130"). */
+    Period: string;
+    CompletedAt: string | null;
+    /** True when the player has to claim the rewards with ClaimQuest; otherwise they are paid on completion. */
+    Manual: boolean;
+    Rewards: QuestReward[];
+    /** Your own data of the quest (icon, sort order, ...), exactly as configured. */
+    Data: unknown;
+}
+export interface QuestBoard {
+    Key: string;
+    Kind: QuestBoardKind;
+    Title: string | null;
+    /** Rotating boards: the current period. */
+    Period: string | null;
+    /** Rotating boards: when the next picks are drawn (ISO, UTC). */
+    NextResetAt: string | null;
+    /** Track boards: the last completed tier, if any. */
+    CurrentTier: string | null;
+    /** Track boards: the tier being worked on, if any. */
+    NextTier: string | null;
+    Data: unknown;
+    Quests: QuestStateView[];
+}
+/** A completion the player has not been shown yet. Show it (a toast), then pass its Id to AckQuests. */
+export interface QuestGrant {
+    Id: string;
+    QuestId: string;
+    Board: string;
+    Period: string;
+    Title: string | null;
+    State: QuestState;
+    CompletedAt: string;
+    Rewards: QuestReward[];
+    Delivery: QuestDelivery;
+}
+export interface QuestsState {
+    ServerTime: string;
+    Boards: QuestBoard[];
+    /** Every metric's current value, by metric id. */
+    Metrics: Record<string, number>;
+    NewGrants: QuestGrant[];
+}
+export interface QuestClaimResult {
+    Grant: QuestGrant;
+}
+/**
+ * Something that happened in the game, reported for quests: one of the facts your quests config
+ * declares (keys start with "game."). Counted at most as often as the config allows per report and
+ * per day; anything else is dropped.
+ */
+export interface QuestFact {
+    Key: string;
+    /** A whole number of 0 or more; 1 when left out. Clamped to the config's MaxValue. */
+    Value?: number;
+    /** Details the config's metrics can filter on. Only the dims the config declares are kept. */
+    Dims?: Record<string, string | number | boolean>;
+}
+export interface ReportQuestFactsOptions {
+    /**
+     * The report's id (a GUID). A report with the same id counts once, so pass the id of a failed
+     * report when you send it again. The SDK makes one when you leave it out.
+     */
+    reportId?: string;
+}
+export interface QuestFactsResult {
+    /** The report's id, as sent. */
+    ReportId: string;
+    Accepted: number;
+    /** Facts not counted: not declared, over a limit, or already counted. */
+    Dropped: number;
+    /** Ids of the quests this report completed. */
+    Completed: string[];
+}
+export interface LoadoutSlot {
+    Slot: string;
+    /** The item worn in the slot; null when nothing is. */
+    ItemId: number | null;
+    /** The items of this slot the player owns. */
+    Owned: number[];
+}
+export interface Loadout {
+    Slots: LoadoutSlot[];
+}
+export interface PlayerLoadout {
+    UserId: number;
+    /** Worn item by slot key; slots with nothing worn are left out. */
+    Worn: Record<string, number>;
+}
 /**
  * Cryptography helper class leveraging the browser Web Crypto API.
  * Produces the encrypted payloads and signatures the Funtico API expects.
@@ -1786,7 +1949,9 @@ export declare enum PayloadKind {
     /** ReportGhostResult. Salt id: the match id, lowercased. */
     Ghost = 4,
     /** CompleteGoalAttempt. Salt id: the attempt id, lowercased. */
-    CommunityGoal = 5
+    CommunityGoal = 5,
+    /** ReportQuestFacts. Salt id: the report id, lowercased. */
+    QuestFact = 6
 }
 /** A signed result, as the API expects it: the encrypted payload and its hash. */
 export interface SignedPayload {
@@ -2299,8 +2464,10 @@ export declare class FunticoSDK {
      *                StartCampaignLevel tracked; with neither, throws CampaignError with Code
      *                NoActiveAttempt before any I/O. Completing a passed attempt never clobbers
      *                a DIFFERENT attempt the SDK is tracking.
+     * @param options.facts Quest facts of this run (see ReportQuestFacts), sent signed with the result.
+     *                Invalid facts throw QuestError with Code InvalidFacts before any I/O.
      */
-    CompleteCampaignLevel(metrics: CampaignMetrics, attempt?: CampaignAttemptData): Promise<CampaignCompletionResult>;
+    CompleteCampaignLevel(metrics: CampaignMetrics, attempt?: CampaignAttemptData, options?: CompleteCampaignLevelOptions): Promise<CampaignCompletionResult>;
     /**
      * Whether this game lets players without an account play the campaign, and how many levels.
      * Needs no sign-in: use it to show or hide a "play without an account" button.
@@ -2526,8 +2693,10 @@ export declare class FunticoSDK {
      *                  together with the report and kept with the match; left out when empty. At most
      *                  32 KB in UTF-8: a larger one rejects with `DataTooLarge`, nothing is recorded
      *                  and the match stays open, so report again without it.
+     * @param facts Optional: quest facts of this fight (see ReportQuestFacts), signed with the report.
+     *              Invalid facts throw QuestError with Code InvalidFacts before anything is sent.
      */
-    ReportGhostResult(matchId: string, outcome: GhostOutcome, fightHash?: string | null, matchData?: string | null): Promise<GhostReportResult>;
+    ReportGhostResult(matchId: string, outcome: GhostOutcome, fightHash?: string | null, matchData?: string | null, facts?: QuestFact[] | null): Promise<GhostReportResult>;
     /** What the player's ghosts did since the previous call; the call resets the "New" counters. */
     GetGhostReportSummary(pool: string): Promise<GhostReportSummary>;
     /** The player's fights and the fights against the player's ghosts, newest first. */
@@ -2602,6 +2771,68 @@ export declare class FunticoSDK {
     private mapClosedBy;
     private mapCommunityGoal;
     private throwCommunityGoalError;
+    /**
+     * Every board with the player's quests and progress, every metric's value, and NewGrants: completions
+     * the player has not been shown yet. Show them, then AckQuests their ids.
+     *
+     * Rejects with QuestError: `QuestsDisabled`, `GuestNotAllowed`.
+     */
+    GetQuests(): Promise<QuestsState>;
+    /**
+     * Pays a completed manual quest (State 'Claimable'). Claiming again returns the same grant and pays
+     * nothing more. period: the quest's Period as GetQuests returned it; leave it out for the current one.
+     *
+     * Rejects with QuestError: `QuestNotFound`, `NotClaimable`, `Busy`, `QuestsDisabled`, `GuestNotAllowed`.
+     */
+    ClaimQuest(questId: string, period?: string): Promise<QuestClaimResult>;
+    /** Marks grants as shown (by QuestGrant.Id), so no device of the player shows them again. Returns how many were marked. */
+    AckQuests(grantIds: string[]): Promise<number>;
+    /**
+     * Reports facts of your game that quests count (keys your quests config declares, starting with
+     * "game."), encrypted and signed like other results. Up to 32 facts per report. Facts over the
+     * config's limits are dropped, not refused.    * A report counts once per reportId: after a failure, send
+     * it again with options.reportId set to the error's ReportId (or to an id you made yourself before
+     * the first try).
+     *
+     * Prefer `facts` on the campaign, Community Goal, ghost or practice result when the fact belongs to
+     * that run: it is signed together with the result.
+     *
+     * Rejects with QuestError: `InvalidFacts` (before any I/O), `InvalidSignature`, `QuestsDisabled`,
+     * `Busy`, `GuestNotAllowed`, `Unknown` (the payload signer could not sign: nothing was sent).
+     */
+    ReportQuestFacts(facts: QuestFact[], options?: ReportQuestFactsOptions): Promise<QuestFactsResult>;
+    /**
+     * The player's slots: what is worn and which items of each slot the player owns. An item the player
+     * no longer owns is taken off.
+     *
+     * Rejects with QuestError: `LoadoutDisabled`, `GuestNotAllowed`.
+     */
+    GetLoadout(): Promise<Loadout>;
+    /**
+     * Wears an owned item in a slot, or takes the slot off with itemId null. Returns the whole loadout.
+     *
+     * Rejects with QuestError: `SlotNotFound`, `ItemNotAllowed`, `ItemNotOwned`, `InventoryUnavailable`,
+     * `LoadoutDisabled`, `GuestNotAllowed`.
+     */
+    SetLoadout(slot: string, itemId: number | null): Promise<Loadout>;
+    /**
+     * What other players wear, by UserId (as the Hall of Fame and leaderboards show them), at most 100
+     * per call. Works before sign-in.
+     *
+     * Rejects with QuestError: `TooManyPlayers`, `LoadoutDisabled`.
+     */
+    GetLoadouts(userIds: number[]): Promise<PlayerLoadout[]>;
+    /** Quests need a signed-in player; a guest is refused before any I/O. */
+    private questAuthHeaders;
+    /**
+     * Checks quest facts and returns the payload field for them: { Facts: [...] }, or {} when there are
+     * none. Throws QuestError InvalidFacts before anything is signed or sent.
+     */
+    private questFactsField;
+    private mapQuestRewards;
+    private mapQuestGrant;
+    private mapLoadout;
+    private throwQuestError;
     /**
      * Registers a new multiplayer session on the API from a Dedicated Game Server.
      */

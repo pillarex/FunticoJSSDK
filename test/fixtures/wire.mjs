@@ -624,6 +624,50 @@ export const SAVED_SESSION = {
   ReconnectTime: 120, Data: SAVED_DATA, Hash: serverHmac(SAVED_DATA, SAVED_EVENT_ID),
 };
 
+// ---- quests and loadout -----------------------------------------------------------------------
+
+export const QUEST_GRANT_ID = '0c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
+
+/** A completion not shown yet; Title and Rewards may come back null. */
+export const QUEST_GRANT = {
+  Id: QUEST_GRANT_ID, QuestId: 'rank_recruit', Board: 'rank', Period: 'life', Title: 'Recruit', State: 'Claimed',
+  CompletedAt: '2026-12-04T10:00:00Z', Rewards: [{ Type: null, Amount: 1, ItemId: null, Name: 'Recruit title' }], Delivery: 'Pending',
+};
+
+/** GET /Quests: today's orders, a rank track, a sparse list quest. */
+export const QUESTS_STATE = {
+  ServerTime: '2026-12-04T10:00:05Z',
+  Boards: [
+    {
+      Key: 'daily', Kind: 'rotating', Title: 'Daily orders', Period: 'd20261204', NextResetAt: '2026-12-05T00:00:00Z',
+      CurrentTier: null, NextTier: null, Data: { icon: 'orders' },
+      Quests: [
+        { Id: 'daily_strike', Board: 'daily', Title: 'Strike the boss', Text: null, Have: 1, Need: 1, State: 'Claimed', Period: 'd20261204',
+          CompletedAt: '2026-12-04T10:00:00Z', Manual: false, Rewards: [], Data: null },
+        { Id: 'daily_arena', Board: 'daily', Title: 'Win 5 arena fights', Text: 'Any pool', Have: 2, Need: 5, State: 'Active', Period: 'd20261204',
+          CompletedAt: null, Manual: false, Rewards: null, Data: { order: 2 } },
+      ],
+    },
+    {
+      Key: 'rank', Kind: 'track', Title: null, Period: null, NextResetAt: null, CurrentTier: 'rank_recruit', NextTier: 'rank_regular', Data: null,
+      Quests: [
+        { Id: 'rank_hunter', Board: 'rank', Have: 3, Need: 3, State: 'Claimable', Period: 'life', Manual: true,
+          Rewards: [{ Type: 'paint', Amount: 1, ItemId: 901 }] },
+      ],
+    },
+  ],
+  Metrics: { orders_done: 1, arena_wins_today: 2 },
+  NewGrants: [QUEST_GRANT],
+};
+
+/** GET /Loadout: a paint worn, a banner slot empty with nothing owned. */
+export const LOADOUT = {
+  Slots: [
+    { Slot: 'paint', ItemId: 900, Owned: [900, 901] },
+    { Slot: 'banner', ItemId: null, Owned: null },
+  ],
+};
+
 // ---- default routes ---------------------------------------------------------------------------
 
 /** Per-key default responders; scenarios override individual keys with ctx.route(). */
@@ -733,6 +777,14 @@ export function defaultRoutes() {
     [`GET /CommunityGoal/goal/${GOAL_ID}/strike/${GOAL_STRIKE_ID}`]: json(GOAL_STRIKE),
     'POST /CommunityGoal/attempt/start': json(GOAL_ATTEMPT_START),
     'POST /CommunityGoal/attempt/complete': json(GOAL_ATTEMPT_RESULT),
+
+    'GET /Quests': json(QUESTS_STATE),
+    'POST /Quests/claim': json({ Grant: { ...QUEST_GRANT, QuestId: 'rank_hunter', State: 'Claimed', Title: null, Rewards: null, Delivery: null } }),
+    'POST /Quests/ack': req => json({ Acknowledged: req.json.Ids.length }),
+    'POST /Quests/fact': json({ Accepted: 1, Dropped: 1, Completed: ['daily_lasers'] }),
+    'GET /Loadout': json(LOADOUT),
+    'PUT /Loadout': req => json({ Slots: [{ Slot: req.json.Slot, ItemId: req.json.ItemId, Owned: [901] }] }),
+    'POST /Loadout/players': req => json({ Players: req.json.UserIds.map(id => ({ UserId: id, Worn: id === 4242 ? { paint: 900 } : null })) }),
 
     'GET /Session/any-unfinished-sessions': json({ SavedSessions: [SAVED_SESSION] }),
     'GET /Session/reconnect-to-session': json(SAVED_SESSION),

@@ -23,7 +23,7 @@ import {
 
 const impls = await loadImpls();
 const VECTORS = JSON.parse(fs.readFileSync(new URL('./fixtures/signer-vectors.json', import.meta.url), 'utf8'));
-const KIND_NAMES = { practice: 'Practice', room: 'Room', tournament: 'Tournament', campaign: 'Campaign', ghost: 'Ghost', communityGoal: 'CommunityGoal' };
+const KIND_NAMES = { practice: 'Practice', room: 'Room', tournament: 'Tournament', campaign: 'Campaign', ghost: 'Ghost', communityGoal: 'CommunityGoal', questFact: 'QuestFact' };
 
 const SESSION_ID = 'sess-9f3a2b1c-0000';
 const SAVE_SCORE_ID = 'score-uuid-0001-aaaa';
@@ -99,8 +99,8 @@ for (const impl of impls) {
 
   test(`T10 [${name}] LocalPayloadSigner reproduces the reference vectors byte for byte`, async () => {
     assert.deepEqual(Object.keys(mod.PayloadKind).filter(k => isNaN(Number(k))),
-      ['Practice', 'Room', 'Tournament', 'Campaign', 'Ghost', 'CommunityGoal']);
-    assert.deepEqual([mod.PayloadKind.Practice, mod.PayloadKind.CommunityGoal], [0, 5]);
+      ['Practice', 'Room', 'Tournament', 'Campaign', 'Ghost', 'CommunityGoal', 'QuestFact']);
+    assert.deepEqual([mod.PayloadKind.Practice, mod.PayloadKind.CommunityGoal, mod.PayloadKind.QuestFact], [0, 5, 6]);
 
     const signer = new mod.LocalPayloadSigner(VECTORS.key);
     for (const row of VECTORS.vectors) {
@@ -123,6 +123,7 @@ for (const impl of impls) {
     assert.equal(Salt(K.Practice, '123456789'), '12345678');
     assert.equal(Salt(K.Room, 'c0ffee12-3456-4789-abcd-ef0123456789'), 'c0ffee12');
     assert.equal(Salt(K.Tournament, SAVE_SCORE_ID), 'score-uu');
+    assert.equal(Salt(K.QuestFact, 'd15ea5e0-0000-4000-8000-0000000000f6'), 'd15ea5e0');
     assert.equal(Salt(K.Campaign, 'attempt-0001'), 'attempt-');
     assert.equal(Salt(K.Ghost, GHOST_MATCH_ID), GHOST_MATCH_ID.substring(0, 8));
     assert.equal(Salt(K.CommunityGoal, GOAL_ATTEMPT_ID), GOAL_ATTEMPT_ID.substring(0, 8));

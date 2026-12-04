@@ -6,13 +6,13 @@
 // The ctx.check() spot checks prove the interesting paths really executed (a differential test
 // alone would also pass if every implementation bailed out early in the same way).
 import { json, text, networkError } from '../helpers/harness.mjs';
-import { serverEncrypt } from '../helpers/crypto-oracle.mjs';
+import { serverEncrypt, serverDecrypt, serverHmac, payloadAesKey, payloadHmacKey, practiceAesKey } from '../helpers/crypto-oracle.mjs';
 import {
   PUB, PRIV, API, PLATFORM_TOKEN, JWT, USER_ID, PLATFORM_ID, RIVAL_ID, config,
   BALANCE, ROOM_A, ROOM_B, ROOM_C, ROOM_D, VOUCHERS, VOUCHERS_SPENT, LEADERS, TOURNAMENT_ID, TOURNAMENT_LEADERBOARD, TOURNAMENT_HISTORY,
   CAMPAIGN_LEVELS, SAVED_STATE, SAVED_SESSION, gameSession, GHOST_MATCH_ID, GHOST_POOLS, GHOST_MATCH, GHOST_REPORT, ghostRun,
   GOAL_CHAIN_KEY, GOAL_ID, NEXT_GOAL_ID, GOAL_ATTEMPT_ID, GOAL_ATTEMPT, GOAL_ATTEMPT_START, COMMUNITY_GOAL_LIVE, communityGoal,
-  COMMUNITY_GOAL_SETTLED, GOAL_STRIKE_ID,
+  COMMUNITY_GOAL_SETTLED, GOAL_STRIKE_ID, QUEST_GRANT_ID, QUEST_GRANT,
 } from './wire.mjs';
 
 const tokenConfig = (mod, extra) => config(mod, { userToken: PLATFORM_TOKEN, ...extra });
@@ -1455,6 +1455,106 @@ export const SCENARIOS = [
       ctx.route(`GET /CommunityGoal/goal/${GOAL_ID}/leaderboard`, json({ GoalId: GOAL_ID, Items: [{ Place: 1, Name: 'Old', Score: 5 }], Total: 1, Page: 1, Limit: 20, HasMore: false }));
       const oldRow = (await ctx.call('GetCommunityGoalLeaderboard', GOAL_ID)).Items[0];
       ctx.check(oldRow.Best === 0 && oldRow.BestStrikeId === null, 'a row without Best reads 0, without BestStrikeId null');
+    },
+  },
+
+  // -------------------------------------------------------------------------------------------
+  {
+    name: 'Quests and loadout: boards, grants, claim, ack, signed facts, facts on results, loadout, error codes',
+    async run(ctx) {
+      const { mod } = ctx;
+      await ctx.call('Initialize', config(mod));
+      await ctx.call('GetQuests');
+      ctx.check(/not authenticated/.test(ctx.lastError()?.message), 'quests need sign-in');
+      const others = await ctx.call('GetLoadouts', [USER_ID, RIVAL_ID]);
+      ctx.check(lastRequest(ctx).headers.Authorization === undefined && lastRequest(ctx).headers['X-User-Key'] === PUB, 'loadouts of others before sign-in: game key only');
+      ctx.check(others.length === 2 && others[0].Worn.paint === 900 && Object.keys(others[1].Worn).length === 0, 'loadouts mapped, null Worn becomes {}');
+
+      await ctx.call('Authentication', PLATFORM_TOKEN);
+      const quests = await ctx.call('GetQuests');
+      ctx.check(lastRequest(ctx).url === `${API}/Quests` && lastRequest(ctx).headers.Authorization === `Bearer ${JWT}`, 'quests url and token');
+      const [daily, rank] = quests.Boards;
+      ctx.check(daily.Kind === 'rotating' && daily.Period === 'd20261204' && daily.NextResetAt === '2026-12-05T00:00:00Z' && daily.Data.icon === 'orders', 'rotating board mapped');
+      ctx.check(daily.Quests[1].Rewards.length === 0 && daily.Quests[1].Have === 2 && daily.Quests[1].Data.order === 2, 'null Rewards become []');
+      ctx.check(rank.CurrentTier === 'rank_recruit' && rank.Title === null && rank.Data === null, 'track board mapped');
+      const hunter = rank.Quests[0];
+      ctx.check(hunter.Title === null && hunter.Text === null && hunter.CompletedAt === null && hunter.Data === null && hunter.Rewards[0].ItemId === 901 && hunter.Rewards[0].Name === null,
+        'missing quest fields become null');
+      ctx.check(quests.Metrics.orders_done === 1 && quests.NewGrants[0].Id === QUEST_GRANT_ID && quests.NewGrants[0].Delivery === 'Pending', 'metrics and grants mapped');
+
+      const claim = await ctx.call('ClaimQuest', 'rank_hunter');
+      ctx.check(lastRequest(ctx).method === 'POST' && lastBody(ctx).QuestId === 'rank_hunter' && !('Period' in lastBody(ctx)), 'claim without a period');
+      ctx.check(claim.Grant.Title === null && claim.Grant.Rewards.length === 0 && claim.Grant.Delivery === 'None', 'claimed grant: null fields mapped');
+      await ctx.call('ClaimQuest', 'daily_arena', 'd20261204');
+      ctx.check(lastBody(ctx).Period === 'd20261204', 'claim with a period');
+
+      const acked = await ctx.call('AckQuests', [QUEST_GRANT_ID]);
+      ctx.check(acked === 1 && lastBody(ctx).Ids[0] === QUEST_GRANT_ID, 'ack');
+      const before = ctx.requests.length;
+      ctx.check((await ctx.call('AckQuests', [])) === 0, 'empty ack');
+      ctx.expectRequests(before, 'empty ack makes no request');
+
+      const REPORT = 'AB12CD34-0000-4000-8000-00000000F00D';
+      const facts = await ctx.call('ReportQuestFacts', [{ Key: 'game.laser_win', Dims: { weapon: 'laser', bad: { x: 1 }, n: 2, inf: Infinity } }, { Key: 'game.laser_win', Value: 3 }], { reportId: REPORT });
+      const body = lastBody(ctx);
+      const report = REPORT.toLowerCase();
+      ctx.check(body.Ref === report && body.Hash === serverHmac(body.EncryptedData, payloadHmacKey(PRIV)), 'facts report: lowercased ref, hash with the private key');
+      const sent = JSON.parse(serverDecrypt(body.EncryptedData, payloadAesKey(report, PRIV)));
+      ctx.check(sent.Ref === report && sent.Facts.length === 2 && sent.Facts[0].Dims.weapon === 'laser' && sent.Facts[0].Dims.n === 2 &&
+        !('bad' in sent.Facts[0].Dims) && !('inf' in sent.Facts[0].Dims) && !('Value' in sent.Facts[0]) && sent.Facts[1].Value === 3 && !('Dims' in sent.Facts[1]),
+        'facts encrypted with the report id as salt; dims cleaned');
+      ctx.check(facts.ReportId === report && facts.Accepted === 1 && facts.Dropped === 1 && facts.Completed[0] === 'daily_lasers', 'facts result mapped');
+      await ctx.call('ReportQuestFacts', [{ Key: 'game.x' }]);
+      ctx.check(/^[0-9a-f-]{36}$/.test(lastBody(ctx).Ref), 'a report id is made when none is passed');
+
+      const n = ctx.requests.length;
+      for (const bad of [[], [{ Key: '' }], [{ Key: 'game.x', Value: -1 }], [{ Key: 'game.x', Value: 1.5 }], Array.from({ length: 33 }, () => ({ Key: 'game.x' }))]) {
+        await ctx.call('ReportQuestFacts', bad);
+        ctx.check(ctx.lastError()?.isQuestError && ctx.lastError()?.code === mod.QuestErrorCode.InvalidFacts, 'invalid facts refused');
+      }
+      await ctx.call('ReportQuestFacts', [{ Key: 'game.x' }], { reportId: 'not-a-guid' });
+      ctx.check(ctx.lastError()?.code === mod.QuestErrorCode.InvalidFacts, 'reportId must be a GUID');
+      ctx.expectRequests(n, 'invalid facts make no request');
+
+      ctx.route('POST /Quests/fact', json({ Error: 'InvalidSignature', Message: 'Bad hash' }, 400));
+      await ctx.call('ReportQuestFacts', [{ Key: 'game.x' }], { reportId: REPORT });
+      ctx.check(ctx.lastError()?.code === mod.QuestErrorCode.InvalidSignature && ctx.lastError()?.reportId === report, 'a failed report carries its id');
+
+      // Facts ride on signed results.
+      const start = await ctx.call('StartGoalAttempt', GOAL_ID);
+      await ctx.call('CompleteGoalAttempt', start.Attempt, 10, { facts: [{ Key: 'game.boss_hit', Value: 2 }] });
+      const goalPayload = JSON.parse(serverDecrypt(lastBody(ctx).EncryptedData, payloadAesKey(GOAL_ATTEMPT_ID, PRIV)));
+      ctx.check(goalPayload.Facts[0].Key === 'game.boss_hit' && goalPayload.Facts[0].Value === 2, 'facts on a goal attempt');
+      await ctx.call('CompleteGoalAttempt', start.Attempt, 10, { facts: [] });
+      ctx.check(!('Facts' in JSON.parse(serverDecrypt(lastBody(ctx).EncryptedData, payloadAesKey(GOAL_ATTEMPT_ID, PRIV)))), 'empty facts left out');
+      await ctx.call('CompletePractice', 100, { facts: [{ Key: 'game.no_damage' }] });
+      const practicePayload = JSON.parse(serverDecrypt(lastBody(ctx).Data, practiceAesKey(USER_ID, PRIV)));
+      ctx.check(practicePayload.Facts[0].Key === 'game.no_damage' && practicePayload.Score === 100, 'facts on a practice run');
+      const m = ctx.requests.length;
+      await ctx.call('ReportGhostResult', GHOST_MATCH_ID, mod.GhostOutcome.Win, null, null, [{ Key: 'game.x', Value: -5 }]);
+      ctx.check(ctx.lastError()?.isQuestError && ctx.lastError()?.code === mod.QuestErrorCode.InvalidFacts, 'invalid facts on a ghost report refused');
+      ctx.expectRequests(m, 'nothing sent');
+
+      const loadout = await ctx.call('GetLoadout');
+      ctx.check(loadout.Slots[0].ItemId === 900 && loadout.Slots[1].ItemId === null && loadout.Slots[1].Owned.length === 0, 'loadout mapped, null Owned becomes []');
+      const worn = await ctx.call('SetLoadout', 'paint', 901);
+      ctx.check(lastRequest(ctx).method === 'PUT' && lastBody(ctx).Slot === 'paint' && lastBody(ctx).ItemId === 901 && worn.Slots[0].ItemId === 901, 'set loadout');
+      await ctx.call('SetLoadout', 'paint', null);
+      ctx.check(lastBody(ctx).ItemId === null, 'take a slot off');
+
+      const failures = [
+        ['GET /Quests', 'GetQuests', [], json({ Error: 'QuestsDisabled', Message: 'Off' }, 400), mod.QuestErrorCode.QuestsDisabled],
+        ['POST /Quests/claim', 'ClaimQuest', ['x'], json({ Error: 'NotClaimable', Message: 'No' }, 400), mod.QuestErrorCode.NotClaimable],
+        ['POST /Quests/ack', 'AckQuests', [[QUEST_GRANT_ID]], text('Bad Gateway', 502), mod.QuestErrorCode.Unknown],
+        ['GET /Loadout', 'GetLoadout', [], json({ Error: 'LoadoutDisabled', Message: 'None' }, 400), mod.QuestErrorCode.LoadoutDisabled],
+        ['PUT /Loadout', 'SetLoadout', ['paint', 5], json({ Error: 'ItemNotOwned', Message: 'No' }, 400), mod.QuestErrorCode.ItemNotOwned],
+        ['POST /Loadout/players', 'GetLoadouts', [[1]], json({ Error: 'BrandNewCode', Message: 'Future' }, 400), mod.QuestErrorCode.Unknown],
+      ];
+      for (const [route, method, args, failure, code] of failures) {
+        ctx.route(route, failure);
+        await ctx.call(method, ...args);
+        ctx.check(ctx.lastError()?.isQuestError === true && ctx.lastError()?.code === code && ctx.lastError()?.reportId === null, `${method}: ${code}`);
+      }
     },
   },
 
