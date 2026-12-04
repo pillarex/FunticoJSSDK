@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 7e45ae7c84ed) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 156b45ab4147) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 /**
@@ -223,6 +223,12 @@ export interface FunticoConfig {
      */
     funticoApiBaseUrl?: string;
     cacheTTL?: number;
+    /**
+     * Where the guest campaign keeps the device's guest id and secret (see StartGuestCampaign).
+     * Defaults to the browser's localStorage; without one (private mode, Node) the guest lives
+     * only in memory. Pass your own store to keep it elsewhere, e.g. a wrapper's save file.
+     */
+    guestStorage?: FunticoKeyValueStorage;
     /** Not used with privateGameKey: a game that signs on its server passes FunticoSignerConfig. */
     payloadSigner?: undefined;
 }
@@ -235,6 +241,15 @@ export interface FunticoSignerConfig extends Omit<FunticoConfig, 'privateGameKey
     payloadSigner: PayloadSigner;
     /** Not used with a signer: leave it out. */
     privateGameKey?: undefined;
+}
+/**
+ * A synchronous key-value store, shaped like the browser's localStorage. Used for the guest
+ * campaign's device identity.
+ */
+export interface FunticoKeyValueStorage {
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+    removeItem(key: string): void;
 }
 /**
  * Detailed User Profile Data.
@@ -693,6 +708,18 @@ export declare enum CampaignErrorCode {
     InvalidSignature = "InvalidSignature",
     InvalidMetrics = "InvalidMetrics",
     CompletionTooFast = "CompletionTooFast",
+    /** Guest campaign: this game does not offer the campaign without signing in. */
+    GuestModeDisabled = "GuestModeDisabled",
+    /** Guest campaign: the stored guest is unknown. The SDK forgets it; StartGuestCampaign makes a new one. */
+    GuestNotFound = "GuestNotFound",
+    /** Guest campaign: the guest's progress already moved to an account. The SDK forgets it. */
+    GuestAlreadyClaimed = "GuestAlreadyClaimed",
+    /** Guest campaign: the level is past the guest limit. Ask the player to sign in. */
+    SignInRequired = "SignInRequired",
+    /** Guest campaign: too many new guests from this network. Try again later. */
+    TooManyGuests = "TooManyGuests",
+    /** Guest campaign: a guest called something that needs a signed-in player. */
+    GuestNotAllowed = "GuestNotAllowed",
     Unknown = "Unknown"
 }
 /**
@@ -816,6 +843,36 @@ export interface CampaignCompletionResult extends CampaignProgressSummary {
     UnlockedLevelId: string | null;
     Rewards: CampaignRewardViewModel[];
     RewardsGranted: boolean;
+}
+/** Whether this game lets players without an account play the campaign. */
+export interface GuestCampaignConfig {
+    Enabled: boolean;
+    /** Guests may play the first N levels; null = the whole campaign. */
+    MaxLevels: number | null;
+}
+/** A started guest session. The Campaign methods now play as this guest. */
+export interface GuestCampaignSession {
+    GuestId: string;
+    /** True when this device got a new guest (no stored guest, or the stored one was gone). */
+    Created: boolean;
+    /** Guests may play the first N levels; null = the whole campaign. */
+    MaxLevels: number | null;
+    /** When the guest session ends; call StartGuestCampaign again after it. */
+    ExpiresAt: string;
+}
+/** What ClaimGuestCampaign moved into the signed-in account. */
+export interface GuestCampaignClaimResult {
+    /** False when this account had already claimed this guest (nothing changed this time). */
+    Claimed: boolean;
+    /** Levels the account had not completed before. */
+    LevelsAdded: number;
+    /** Levels where the guest had more stars than the account; the better result is kept. */
+    LevelsImproved: number;
+    /** Rewards earned as a guest, now on their way to the account. */
+    RewardsQueued: number;
+    /** The account's campaign after the claim. */
+    CompletedLevels: number;
+    TotalStarsEarned: number;
 }
 /**
  * Machine-readable reasons an Inventory method can fail. Branch on these, never on message text.
@@ -1821,6 +1878,8 @@ export declare class FunticoSDK {
     private currentClientSessionCollected;
     private practiceRunId;
     private activeCampaignAttempt;
+    private isGuest;
+    private guestStorage;
     private activeServerSessionId;
     private activeServerSessionEvents;
     private constructor();
@@ -2242,6 +2301,53 @@ export declare class FunticoSDK {
      *                a DIFFERENT attempt the SDK is tracking.
      */
     CompleteCampaignLevel(metrics: CampaignMetrics, attempt?: CampaignAttemptData): Promise<CampaignCompletionResult>;
+    /**
+     * Whether this game lets players without an account play the campaign, and how many levels.
+     * Needs no sign-in: use it to show or hide a "play without an account" button.
+     */
+    GetGuestCampaignConfig(): Promise<GuestCampaignConfig>;
+    /**
+     * Plays the campaign without an account. Resumes this device's guest, or creates one, and
+     * signs the SDK in as that guest: GetCampaignLevels, StartCampaignLevel and
+     * CompleteCampaignLevel then work as usual, for the guest. Other features need a signed-in
+     * player and reject while the SDK is a guest.
+     *
+     * The guest lives in guestStorage (localStorage by default), so its progress stays on this
+     * device and browser only. Rewards a guest earns are not paid until the progress is claimed
+     * into an account with ClaimGuestCampaign. Levels past MaxLevels reject with
+     * CampaignError SignInRequired.
+     *
+     * Rejects with CampaignError GuestModeDisabled when the game does not offer it, and
+     * TooManyGuests when the network made too many new guests. Throws a plain Error when a player
+     * is already signed in.
+     */
+    StartGuestCampaign(): Promise<GuestCampaignSession>;
+    /** True while the SDK plays as a guest (after StartGuestCampaign, until a player signs in). */
+    IsGuest(): boolean;
+    /** True when this device has a guest whose progress can still be claimed into an account. */
+    HasGuestCampaignProgress(): boolean;
+    /**
+     * Moves this device's guest progress into the signed-in player's account. Call it after the
+     * player signs in (Initialize with userToken, or Authentication); it resolves null when this
+     * device has no guest.
+     *
+     * Per level the better result is kept, and rewards the guest earned are paid to the account
+     * (only those the account has not received for that level yet). A guest is claimed once: the
+     * device forgets it afterwards, and also when the server says it is gone or already claimed
+     * (those resolve null rather than reject).
+     */
+    ClaimGuestCampaign(): Promise<GuestCampaignClaimResult | null>;
+    /**
+     * Forgets this device's guest without claiming it. Its progress can no longer be reached;
+     * the next StartGuestCampaign starts from level one.
+     */
+    ForgetGuestCampaign(): void;
+    private requestGuestSession;
+    private guestStorageKey;
+    private readStoredGuest;
+    private writeStoredGuest;
+    /** The campaign caches and tracked attempt belong to whoever was signed in. */
+    private dropCampaignState;
     /**
      * Validates the metrics contract and normalizes values for the wire.
      * Throws CLIENT-side with the same InvalidMetrics code the server would answer with, so a

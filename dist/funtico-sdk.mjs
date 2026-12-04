@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 7e45ae7c84ed) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 156b45ab4147) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 /**
@@ -212,6 +212,18 @@ export var CampaignErrorCode;
     CampaignErrorCode["InvalidSignature"] = "InvalidSignature";
     CampaignErrorCode["InvalidMetrics"] = "InvalidMetrics";
     CampaignErrorCode["CompletionTooFast"] = "CompletionTooFast";
+    /** Guest campaign: this game does not offer the campaign without signing in. */
+    CampaignErrorCode["GuestModeDisabled"] = "GuestModeDisabled";
+    /** Guest campaign: the stored guest is unknown. The SDK forgets it; StartGuestCampaign makes a new one. */
+    CampaignErrorCode["GuestNotFound"] = "GuestNotFound";
+    /** Guest campaign: the guest's progress already moved to an account. The SDK forgets it. */
+    CampaignErrorCode["GuestAlreadyClaimed"] = "GuestAlreadyClaimed";
+    /** Guest campaign: the level is past the guest limit. Ask the player to sign in. */
+    CampaignErrorCode["SignInRequired"] = "SignInRequired";
+    /** Guest campaign: too many new guests from this network. Try again later. */
+    CampaignErrorCode["TooManyGuests"] = "TooManyGuests";
+    /** Guest campaign: a guest called something that needs a signed-in player. */
+    CampaignErrorCode["GuestNotAllowed"] = "GuestNotAllowed";
     CampaignErrorCode["Unknown"] = "Unknown";
 })(CampaignErrorCode || (CampaignErrorCode = {}));
 /**
@@ -518,6 +530,31 @@ export class LocalPayloadSigner {
         return userGuidStr + privateKeyPart;
     }
 }
+/** Guest storage when no persistent store exists: the guest lasts until the page closes. */
+class MemoryKeyValueStorage {
+    constructor() {
+        this.values = new Map();
+    }
+    getItem(key) { return this.values.get(key) ?? null; }
+    setItem(key, value) { this.values.set(key, value); }
+    removeItem(key) { this.values.delete(key); }
+}
+/** localStorage when the environment has a working one, else memory. */
+function defaultGuestStorage() {
+    try {
+        const storage = globalThis.localStorage;
+        if (storage) {
+            const probe = 'funtico.storageProbe';
+            storage.setItem(probe, '1');
+            storage.removeItem(probe);
+            return storage;
+        }
+    }
+    catch {
+        // Blocked (private mode, sandboxed iframe): fall through.
+    }
+    return new MemoryKeyValueStorage();
+}
 /**
  * Funtico SDK - Core Service Facade.
  */
@@ -549,6 +586,9 @@ export class FunticoSDK {
         this.practiceRunId = null;
         // Campaign attempt tracking (client-side only; set by StartCampaignLevel)
         this.activeCampaignAttempt = null;
+        // Guest campaign: true while jwtToken is a guest token (StartGuestCampaign).
+        this.isGuest = false;
+        this.guestStorage = new MemoryKeyValueStorage();
         // Dedicated server session tracking
         this.activeServerSessionId = null;
         this.activeServerSessionEvents = new Map(); // platformUserId -> eventLogs[]
@@ -653,6 +693,7 @@ export class FunticoSDK {
         FunticoSDK.validateConfig(config);
         this.config = config;
         this.payloadSigner = config.payloadSigner ?? new LocalPayloadSigner(config.privateGameKey);
+        this.guestStorage = config.guestStorage ?? defaultGuestStorage();
         if (config.apiBaseUrl) {
             this.apiUri = config.apiBaseUrl;
         }
@@ -695,6 +736,11 @@ export class FunticoSDK {
         }
         const data = await response.json();
         this.jwtToken = data.Token;
+        if (this.isGuest) {
+            // The guest's view of the campaign is not the player's.
+            this.isGuest = false;
+            this.dropCampaignState();
+        }
         return data;
     }
     getPlatformToken() {
@@ -2007,6 +2053,173 @@ export class FunticoSDK {
         }
         this.updateCacheExpiration();
         return result;
+    }
+    /* ================= Guest Campaign ================= */
+    /**
+     * Whether this game lets players without an account play the campaign, and how many levels.
+     * Needs no sign-in: use it to show or hide a "play without an account" button.
+     */
+    async GetGuestCampaignConfig() {
+        const response = await fetch(`${this.apiUri}/Campaign/guest/config`, {
+            headers: { "X-User-Key": this.config.publicGameKey }
+        });
+        if (!response.ok)
+            await this.throwCampaignError(response, "Failed to fetch guest campaign config");
+        const wire = await response.json();
+        return { Enabled: wire.Enabled, MaxLevels: wire.MaxLevels ?? null };
+    }
+    /**
+     * Plays the campaign without an account. Resumes this device's guest, or creates one, and
+     * signs the SDK in as that guest: GetCampaignLevels, StartCampaignLevel and
+     * CompleteCampaignLevel then work as usual, for the guest. Other features need a signed-in
+     * player and reject while the SDK is a guest.
+     *
+     * The guest lives in guestStorage (localStorage by default), so its progress stays on this
+     * device and browser only. Rewards a guest earns are not paid until the progress is claimed
+     * into an account with ClaimGuestCampaign. Levels past MaxLevels reject with
+     * CampaignError SignInRequired.
+     *
+     * Rejects with CampaignError GuestModeDisabled when the game does not offer it, and
+     * TooManyGuests when the network made too many new guests. Throws a plain Error when a player
+     * is already signed in.
+     */
+    async StartGuestCampaign() {
+        if (this.jwtToken && !this.isGuest) {
+            throw new Error("A player is signed in; the guest campaign is for players without an account.");
+        }
+        const stored = this.readStoredGuest();
+        let wire;
+        try {
+            wire = await this.requestGuestSession(stored);
+        }
+        catch (error) {
+            const gone = error instanceof CampaignError &&
+                (error.Code === CampaignErrorCode.GuestNotFound || error.Code === CampaignErrorCode.GuestAlreadyClaimed);
+            if (!stored || !gone)
+                throw error;
+            // The stored guest can no longer play: start a fresh one.
+            this.ForgetGuestCampaign();
+            wire = await this.requestGuestSession(null);
+        }
+        if (wire.Created && wire.GuestSecret) {
+            this.writeStoredGuest({ GuestId: wire.GuestId, GuestSecret: wire.GuestSecret });
+        }
+        this.jwtToken = wire.Token;
+        this.isGuest = true;
+        this.dropCampaignState();
+        return {
+            GuestId: wire.GuestId,
+            Created: wire.Created,
+            MaxLevels: wire.MaxLevels ?? null,
+            ExpiresAt: wire.ExpiresAt
+        };
+    }
+    /** True while the SDK plays as a guest (after StartGuestCampaign, until a player signs in). */
+    IsGuest() {
+        return this.isGuest;
+    }
+    /** True when this device has a guest whose progress can still be claimed into an account. */
+    HasGuestCampaignProgress() {
+        return this.readStoredGuest() !== null;
+    }
+    /**
+     * Moves this device's guest progress into the signed-in player's account. Call it after the
+     * player signs in (Initialize with userToken, or Authentication); it resolves null when this
+     * device has no guest.
+     *
+     * Per level the better result is kept, and rewards the guest earned are paid to the account
+     * (only those the account has not received for that level yet). A guest is claimed once: the
+     * device forgets it afterwards, and also when the server says it is gone or already claimed
+     * (those resolve null rather than reject).
+     */
+    async ClaimGuestCampaign() {
+        if (!this.jwtToken || this.isGuest) {
+            throw new Error("Sign the player in before claiming guest campaign progress.");
+        }
+        const stored = this.readStoredGuest();
+        if (!stored)
+            return null;
+        const response = await fetch(`${this.apiUri}/Campaign/guest/claim`, {
+            method: "POST",
+            headers: this.getAuthHeaders(true),
+            body: JSON.stringify({ GuestId: stored.GuestId, GuestSecret: stored.GuestSecret })
+        });
+        if (!response.ok) {
+            try {
+                await this.throwCampaignError(response, "Failed to claim guest campaign progress");
+            }
+            catch (error) {
+                if (error instanceof CampaignError &&
+                    (error.Code === CampaignErrorCode.GuestNotFound || error.Code === CampaignErrorCode.GuestAlreadyClaimed)) {
+                    this.ForgetGuestCampaign();
+                    return null;
+                }
+                throw error;
+            }
+        }
+        const wire = await response.json();
+        this.ForgetGuestCampaign();
+        this.dropCampaignState();
+        return {
+            Claimed: wire.Claimed,
+            LevelsAdded: wire.LevelsAdded,
+            LevelsImproved: wire.LevelsImproved,
+            RewardsQueued: wire.RewardsQueued,
+            CompletedLevels: wire.CompletedLevels,
+            TotalStarsEarned: wire.TotalStarsEarned
+        };
+    }
+    /**
+     * Forgets this device's guest without claiming it. Its progress can no longer be reached;
+     * the next StartGuestCampaign starts from level one.
+     */
+    ForgetGuestCampaign() {
+        try {
+            this.guestStorage.removeItem(this.guestStorageKey());
+        }
+        catch {
+            // A store that cannot remove simply keeps the entry; the server refuses a claimed guest.
+        }
+    }
+    async requestGuestSession(stored) {
+        const response = await fetch(`${this.apiUri}/Campaign/guest/session`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-User-Key": this.config.publicGameKey },
+            body: JSON.stringify(stored ? { GuestId: stored.GuestId, GuestSecret: stored.GuestSecret } : {})
+        });
+        if (!response.ok)
+            await this.throwCampaignError(response, "Failed to start the guest campaign");
+        return response.json();
+    }
+    guestStorageKey() {
+        return `funtico.campaignGuest.${this.config.publicGameKey}`;
+    }
+    readStoredGuest() {
+        try {
+            const raw = this.guestStorage.getItem(this.guestStorageKey());
+            if (!raw)
+                return null;
+            const parsed = JSON.parse(raw);
+            return typeof parsed.GuestId === 'string' && typeof parsed.GuestSecret === 'string'
+                ? { GuestId: parsed.GuestId, GuestSecret: parsed.GuestSecret }
+                : null;
+        }
+        catch {
+            return null;
+        }
+    }
+    writeStoredGuest(guest) {
+        try {
+            this.guestStorage.setItem(this.guestStorageKey(), JSON.stringify(guest));
+        }
+        catch {
+            // Storage full or blocked: the guest still plays this session, it just cannot resume later.
+        }
+    }
+    /** The campaign caches and tracked attempt belong to whoever was signed in. */
+    dropCampaignState() {
+        this.cachedCampaignLevels = null;
+        this.activeCampaignAttempt = null;
     }
     /**
      * Validates the metrics contract and normalizes values for the wire.

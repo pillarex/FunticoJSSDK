@@ -693,6 +693,85 @@ export const SCENARIOS = [
 
   // -------------------------------------------------------------------------------------------
   {
+    name: 'Guest campaign: config, new/resumed/replaced guest, guest token on campaign calls, claim after sign-in',
+    routes: {
+      'GET /Campaign/guest/config': json({ Enabled: true, MaxLevels: 2 }),
+      'POST /Campaign/guest/session': req => {
+        const body = req.json || {};
+        if (body.GuestId === 'guest-gone') return json({ Error: 'GuestNotFound', Message: 'Unknown guest' }, 400);
+        if (body.GuestId === 'guest-0001' && body.GuestSecret === 'secret-0001')
+          return json({ GuestId: 'guest-0001', GuestSecret: null, Created: false, Token: 'guest.jwt.0001', ExpiresAt: '2026-12-11T00:00:00Z', MaxLevels: 2 });
+        if (body.GuestId === undefined)
+          return json({ GuestId: 'guest-0001', GuestSecret: 'secret-0001', Created: true, Token: 'guest.jwt.0001', ExpiresAt: '2026-12-11T00:00:00Z', MaxLevels: 2 });
+        return json({ Error: 'GuestNotFound', Message: 'Unknown guest' }, 400);
+      },
+      'POST /Campaign/guest/claim': json({ Claimed: true, LevelsAdded: 1, LevelsImproved: 1, RewardsQueued: 2, CompletedLevels: 2, TotalStarsEarned: 5 }),
+    },
+    async run(ctx) {
+      const { mod } = ctx;
+      const values = new Map([['funtico.campaignGuest.11111111-2222-3333-4444-555555555555', JSON.stringify({ GuestId: 'guest-gone', GuestSecret: 'x' })]]);
+      const guestStorage = {
+        getItem: k => values.get(k) ?? null,
+        setItem: (k, v) => { values.set(k, v); },
+        removeItem: k => { values.delete(k); },
+      };
+      await ctx.call('Initialize', config(mod, { guestStorage }));
+      const cfg = await ctx.call('GetGuestCampaignConfig');
+      ctx.check(cfg.Enabled === true && cfg.MaxLevels === 2, 'guest config');
+      ctx.check(!('Authorization' in lastRequest(ctx).headers), 'config is anonymous');
+      await ctx.call('IsGuest');
+      await ctx.call('HasGuestCampaignProgress');
+
+      // The stored guest is gone: the SDK forgets it and makes a new one.
+      const session = await ctx.call('StartGuestCampaign');
+      ctx.check(session.Created === true && session.GuestId === 'guest-0001', 'replaced guest');
+      ctx.check(JSON.parse(values.get('funtico.campaignGuest.11111111-2222-3333-4444-555555555555')).GuestSecret === 'secret-0001', 'secret stored');
+      ctx.check(await ctx.call('IsGuest') === true, 'is guest');
+      await ctx.call('GetCampaignLevels');
+      ctx.check(lastRequest(ctx).headers.Authorization === 'Bearer guest.jwt.0001', 'guest token on campaign calls');
+
+      // Resume with the stored secret.
+      const resumed = await ctx.call('StartGuestCampaign');
+      ctx.check(resumed.Created === false && lastBody(ctx).GuestSecret === 'secret-0001', 'resumed');
+
+      await ctx.call('ClaimGuestCampaign');
+      ctx.check(/Sign the player in/.test(ctx.lastError()?.message), 'claim needs a player');
+
+      await ctx.call('Authentication', PLATFORM_TOKEN);
+      ctx.check(await ctx.call('IsGuest') === false, 'player now');
+      await ctx.call('StartGuestCampaign');
+      ctx.check(/A player is signed in/.test(ctx.lastError()?.message), 'no guest over a player');
+
+      const claim = await ctx.call('ClaimGuestCampaign');
+      ctx.check(claim.Claimed === true && claim.RewardsQueued === 2, 'claimed');
+      ctx.check(lastRequest(ctx).headers.Authorization === `Bearer ${JWT}` && lastBody(ctx).GuestId === 'guest-0001', 'claim body');
+      ctx.check(await ctx.call('HasGuestCampaignProgress') === false, 'forgotten after claim');
+      ctx.check(await ctx.call('ClaimGuestCampaign') === null, 'nothing left to claim');
+
+      // A guest claimed elsewhere resolves null and is forgotten.
+      values.set('funtico.campaignGuest.11111111-2222-3333-4444-555555555555', JSON.stringify({ GuestId: 'guest-0002', GuestSecret: 's' }));
+      ctx.route('POST /Campaign/guest/claim', json({ Error: 'GuestAlreadyClaimed', Message: 'Claimed' }, 400));
+      ctx.check(await ctx.call('ClaimGuestCampaign') === null, 'already claimed is null');
+      await ctx.call('HasGuestCampaignProgress');
+      values.set('funtico.campaignGuest.11111111-2222-3333-4444-555555555555', JSON.stringify({ GuestId: 'guest-0003', GuestSecret: 's' }));
+      ctx.route('POST /Campaign/guest/claim', text('boom', 500));
+      await ctx.call('ClaimGuestCampaign');
+      ctx.check(await ctx.call('HasGuestCampaignProgress') === true, 'kept after a server error');
+      await ctx.call('ForgetGuestCampaign');
+      await ctx.call('HasGuestCampaignProgress');
+
+      ctx.resetSingleton();
+      await ctx.call('Initialize', config(mod, { guestStorage }));
+      ctx.route('POST /Campaign/guest/session', json({ Error: 'GuestModeDisabled', Message: 'Off' }, 400));
+      await ctx.call('StartGuestCampaign');
+      ctx.check(ctx.lastError()?.code === mod.CampaignErrorCode.GuestModeDisabled, 'guest mode off');
+      ctx.route('GET /Campaign/guest/config', json({ Enabled: false, MaxLevels: null }));
+      await ctx.call('GetGuestCampaignConfig');
+    },
+  },
+
+  // -------------------------------------------------------------------------------------------
+  {
     name: 'Client sessions: unfinished scan, reconnect/decrypt, create, update, close, failures',
     async run(ctx) {
       const { mod } = ctx;

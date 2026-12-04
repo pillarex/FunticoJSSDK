@@ -625,6 +625,16 @@ const result = await funtico.completeCampaignLevel({   // submit + broadcast
 
 > A successful completion clears the SDK's cached level list automatically. Call `GetCampaignLevels` (or `refreshCampaign`) afterwards to show the newly unlocked levels.
 
+### Step 7 — Let players start without an account (optional)
+```js
+if ((await funtico.sdk.GetGuestCampaignConfig()).Enabled) {
+  await funtico.sdk.StartGuestCampaign();        // the Campaign methods now play as this device's guest
+}
+// after the player signs in:
+await funtico.sdk.ClaimGuestCampaign();          // moves the guest progress and its rewards into the account
+```
+> Guest progress stays on this device. See "Guest campaign" in USAGE.md.
+
 ---
 
 ## 8. Session Reconnection & Progress Saving
