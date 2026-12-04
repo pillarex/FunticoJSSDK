@@ -729,6 +729,9 @@ export const SCENARIOS = [
       ctx.check(await ctx.call('IsGuest') === true, 'is guest');
       await ctx.call('GetCampaignLevels');
       ctx.check(lastRequest(ctx).headers.Authorization === 'Bearer guest.jwt.0001', 'guest token on campaign calls');
+      ctx.route('GET /CommunityGoal/boss', json({ Error: 'ChainNotFound', Message: 'No chain' }, 400));
+      await ctx.call('GetCommunityGoal', 'boss');
+      ctx.check(!('Authorization' in lastRequest(ctx).headers), 'a guest reads other features anonymously');
 
       // Resume with the stored secret.
       const resumed = await ctx.call('StartGuestCampaign');

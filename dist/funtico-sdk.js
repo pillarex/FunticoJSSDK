@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 156b45ab4147) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 76842b576589) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 (function (root, factory) {
@@ -3226,7 +3226,8 @@ class FunticoSDK {
     /** X-User-Key always; the player's token only when signed in (Community Goal reads work before sign-in). */
     getOptionalAuthHeaders() {
         const headers = { "X-User-Key": this.config.publicGameKey };
-        if (this.jwtToken) {
+        // A guest token is for the campaign only; these reads work without sign-in, so a guest reads them anonymously.
+        if (this.jwtToken && !this.isGuest) {
             headers["Authorization"] = `Bearer ${this.jwtToken}`;
         }
         return headers;
