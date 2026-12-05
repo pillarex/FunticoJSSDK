@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 22c417399d43) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 7d0d970ff7ee) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 /**
@@ -2964,8 +2964,8 @@ export class FunticoSDK {
         return { ...wire, Items: wire.Items ?? [] };
     }
     /**
-     * Players of the pool's season ranked by rating, plus the player's own place. Only players who
-     * fought this season are ranked. Pass `partition` to read a past season.
+     * Players of the pool's season ranked by trophies, plus the player's own place. Only players who
+     * fought this season are ranked (at least MinFights fights of their own). Pass `partition` to read a past season.
      */
     async GetGhostLeaderboard(pool, page = 1, limit = 20, partition = null) {
         let query = `pool=${encodeURIComponent(pool)}&page=${page}&limit=${limit}`;
