@@ -1469,6 +1469,10 @@ export const SCENARIOS = [
       const others = await ctx.call('GetLoadouts', [USER_ID, RIVAL_ID]);
       ctx.check(lastRequest(ctx).headers.Authorization === undefined && lastRequest(ctx).headers['X-User-Key'] === PUB, 'loadouts of others before sign-in: game key only');
       ctx.check(others.length === 2 && others[0].Worn.paint === 900 && Object.keys(others[1].Worn).length === 0, 'loadouts mapped, null Worn becomes {}');
+      ctx.check(others[0].WornCodes.banner === 'banner_vanguard' && Object.keys(others[1].WornCodes).length === 0, 'worn codes mapped, missing WornCodes becomes {}, null players dropped');
+      const catalog = await ctx.call('GetCosmeticCatalog');
+      ctx.check(lastRequest(ctx).url === `${API}/Cosmetics/catalog` && lastRequest(ctx).headers.Authorization === undefined && lastRequest(ctx).headers['X-User-Key'] === PUB, 'catalog before sign-in: game key only');
+      ctx.check(catalog.Cosmetics.length === 2 && catalog.Cosmetics[0].Rarity === 'Rare' && catalog.Cosmetics[1].Name === null && catalog.Cosmetics[1].Rarity === null, 'catalog mapped, null entries dropped');
 
       await ctx.call('Authentication', PLATFORM_TOKEN);
       const quests = await ctx.call('GetQuests');
@@ -1480,6 +1484,8 @@ export const SCENARIOS = [
       const hunter = rank.Quests[0];
       ctx.check(hunter.Title === null && hunter.Text === null && hunter.CompletedAt === null && hunter.Data === null && hunter.Rewards[0].ItemId === 901 && hunter.Rewards[0].Name === null,
         'missing quest fields become null');
+      ctx.check(hunter.Rewards[0].Code === null && hunter.Rewards[0].AlreadyOwned === false && hunter.Rewards[1].Code === 'paint_pathfinder' && hunter.Rewards[1].AlreadyOwned === true,
+        'cosmetic reward: Code and AlreadyOwned, defaults for other rewards');
       ctx.check(quests.Metrics.orders_done === 1 && quests.NewGrants[0].Id === QUEST_GRANT_ID && quests.NewGrants[0].Delivery === 'Pending', 'metrics and grants mapped');
 
       const claim = await ctx.call('ClaimQuest', 'rank_hunter');
@@ -1536,11 +1542,23 @@ export const SCENARIOS = [
       ctx.expectRequests(m, 'nothing sent');
 
       const loadout = await ctx.call('GetLoadout');
-      ctx.check(loadout.Slots[0].ItemId === 900 && loadout.Slots[1].ItemId === null && loadout.Slots[1].Owned.length === 0, 'loadout mapped, null Owned becomes []');
+      ctx.check(loadout.Slots.length === 3 && loadout.Slots[0].ItemId === 900 && loadout.Slots[1].ItemId === null && loadout.Slots[1].Owned.length === 0, 'loadout mapped, null Owned becomes [], null slots dropped');
+      ctx.check(loadout.Slots[0].Code === null && loadout.Slots[1].Code === 'banner_vanguard' && loadout.Slots[2].Code === null && loadout.Slots[2].OwnedCodes.length === 0, 'worn and owned codes mapped');
+      ctx.check(loadout.Cosmetics.length === 2 && loadout.Cosmetics[0].SourceRef === 'rank_hunter' && loadout.Cosmetics[1].Source === 'admin' && loadout.Cosmetics[1].SourceRef === null, 'owned cosmetics mapped');
       const worn = await ctx.call('SetLoadout', 'paint', 901);
-      ctx.check(lastRequest(ctx).method === 'PUT' && lastBody(ctx).Slot === 'paint' && lastBody(ctx).ItemId === 901 && worn.Slots[0].ItemId === 901, 'set loadout');
+      ctx.check(lastRequest(ctx).method === 'PUT' && lastBody(ctx).Slot === 'paint' && lastBody(ctx).ItemId === 901 && !('Code' in lastBody(ctx)) && worn.Slots[0].ItemId === 901, 'set loadout: no Code for an item');
       await ctx.call('SetLoadout', 'paint', null);
-      ctx.check(lastBody(ctx).ItemId === null, 'take a slot off');
+      ctx.check(lastBody(ctx).ItemId === null && !('Code' in lastBody(ctx)), 'take a slot off');
+      const cosmetic = await ctx.call('SetLoadout', 'paint', 'paint_pathfinder');
+      ctx.check(lastBody(ctx).Code === 'paint_pathfinder' && lastBody(ctx).ItemId === null && cosmetic.Slots[0].Code === 'paint_pathfinder' && cosmetic.Cosmetics.length === 0, 'wear a cosmetic by code');
+      await ctx.call('SetLoadout', 'paint', '');
+      ctx.check(lastBody(ctx).ItemId === null && !('Code' in lastBody(ctx)), 'an empty code takes the slot off');
+      await ctx.call('ClearLoadout', 'trail');
+      ctx.check(lastRequest(ctx).method === 'PUT' && lastBody(ctx).Slot === 'trail' && lastBody(ctx).ItemId === null && !('Code' in lastBody(ctx)), 'clear a slot');
+      const k = ctx.requests.length;
+      await ctx.call('ClearLoadout', '');
+      ctx.check(ctx.lastError()?.isQuestError && ctx.lastError()?.code === mod.QuestErrorCode.SlotNotFound, 'an empty slot is refused');
+      ctx.expectRequests(k, 'an empty slot makes no request');
 
       const failures = [
         ['GET /Quests', 'GetQuests', [], json({ Error: 'QuestsDisabled', Message: 'Off' }, 400), mod.QuestErrorCode.QuestsDisabled],
@@ -1548,6 +1566,9 @@ export const SCENARIOS = [
         ['POST /Quests/ack', 'AckQuests', [[QUEST_GRANT_ID]], text('Bad Gateway', 502), mod.QuestErrorCode.Unknown],
         ['GET /Loadout', 'GetLoadout', [], json({ Error: 'LoadoutDisabled', Message: 'None' }, 400), mod.QuestErrorCode.LoadoutDisabled],
         ['PUT /Loadout', 'SetLoadout', ['paint', 5], json({ Error: 'ItemNotOwned', Message: 'No' }, 400), mod.QuestErrorCode.ItemNotOwned],
+        ['PUT /Loadout', 'SetLoadout', ['paint', 'Bad Code'], json({ Error: 'InvalidRequest', Message: 'Bad code' }, 400), mod.QuestErrorCode.InvalidRequest],
+        ['PUT /Loadout', 'ClearLoadout', ['paint'], json({ Error: 'Busy', Message: 'Slow down' }, 429), mod.QuestErrorCode.Busy],
+        ['GET /Cosmetics/catalog', 'GetCosmeticCatalog', [], json({ Error: 'LoadoutDisabled', Message: 'None' }, 400), mod.QuestErrorCode.LoadoutDisabled],
         ['POST /Loadout/players', 'GetLoadouts', [[1]], json({ Error: 'BrandNewCode', Message: 'Future' }, 400), mod.QuestErrorCode.Unknown],
       ];
       for (const [route, method, args, failure, code] of failures) {

@@ -652,7 +652,7 @@ export const QUESTS_STATE = {
       Key: 'rank', Kind: 'track', Title: null, Period: null, NextResetAt: null, CurrentTier: 'rank_recruit', NextTier: 'rank_regular', Data: null,
       Quests: [
         { Id: 'rank_hunter', Board: 'rank', Have: 3, Need: 3, State: 'Claimable', Period: 'life', Manual: true,
-          Rewards: [{ Type: 'paint', Amount: 1, ItemId: 901 }] },
+          Rewards: [{ Type: 'paint', Amount: 1, ItemId: 901 }, { Type: 'cosmetic', Amount: 1, ItemId: null, Name: 'Pathfinder', Code: 'paint_pathfinder', AlreadyOwned: true }] },
       ],
     },
   ],
@@ -660,11 +660,27 @@ export const QUESTS_STATE = {
   NewGrants: [QUEST_GRANT],
 };
 
-/** GET /Loadout: a paint worn, a banner slot empty with nothing owned. */
+/** GET /Loadout: a paint worn, a banner cosmetic worn, a trail slot with nothing owned, a null entry; owned cosmetics. */
 export const LOADOUT = {
   Slots: [
-    { Slot: 'paint', ItemId: 900, Owned: [900, 901] },
-    { Slot: 'banner', ItemId: null, Owned: null },
+    { Slot: 'paint', ItemId: 900, Owned: [900, 901], Code: null, OwnedCodes: ['paint_pathfinder'] },
+    { Slot: 'banner', ItemId: null, Owned: null, Code: 'banner_vanguard', OwnedCodes: ['banner_vanguard'] },
+    { Slot: 'trail', ItemId: null, Owned: null },
+    null,
+  ],
+  Cosmetics: [
+    { Code: 'paint_pathfinder', Slot: 'paint', Source: 'quest', SourceRef: 'rank_hunter', GrantedAt: '2026-12-05T09:00:00Z' },
+    { Code: 'banner_vanguard', Slot: 'banner', Source: 'admin', GrantedAt: '2026-12-05T09:30:00Z' },
+    null,
+  ],
+};
+
+/** GET /Cosmetics/catalog: the game's enabled cosmetics, one without Name/Rarity, a null entry. */
+export const COSMETIC_CATALOG = {
+  Cosmetics: [
+    { Code: 'paint_pathfinder', Slot: 'paint', Name: 'Pathfinder', Rarity: 'Rare' },
+    { Code: 'banner_vanguard', Slot: 'banner' },
+    null,
   ],
 };
 
@@ -783,8 +799,9 @@ export function defaultRoutes() {
     'POST /Quests/ack': req => json({ Acknowledged: req.json.Ids.length }),
     'POST /Quests/fact': json({ Accepted: 1, Dropped: 1, Completed: ['daily_lasers'] }),
     'GET /Loadout': json(LOADOUT),
-    'PUT /Loadout': req => json({ Slots: [{ Slot: req.json.Slot, ItemId: req.json.ItemId, Owned: [901] }] }),
-    'POST /Loadout/players': req => json({ Players: req.json.UserIds.map(id => ({ UserId: id, Worn: id === 4242 ? { paint: 900 } : null })) }),
+    'PUT /Loadout': req => json({ Slots: [{ Slot: req.json.Slot, ItemId: req.json.ItemId, Owned: [901], Code: req.json.Code ?? null, OwnedCodes: ['paint_pathfinder'] }] }),
+    'POST /Loadout/players': req => json({ Players: [...req.json.UserIds.map(id => ({ UserId: id, Worn: id === 4242 ? { paint: 900 } : null, ...(id === 4242 ? { WornCodes: { banner: 'banner_vanguard' } } : {}) })), null] }),
+    'GET /Cosmetics/catalog': json(COSMETIC_CATALOG),
 
     'GET /Session/any-unfinished-sessions': json({ SavedSessions: [SAVED_SESSION] }),
     'GET /Session/reconnect-to-session': json(SAVED_SESSION),
