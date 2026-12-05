@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 cf4aec1fd259) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 a74ac28b72a8) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 /**
@@ -3502,7 +3502,7 @@ export class FunticoSDK {
     }
     /**
      * What other players wear (platform items in Worn, cosmetic codes in WornCodes), by UserId (as the
-     * Hall of Fame and leaderboards show them), at most 100 per call. Works before sign-in.
+     * Hall of Fame, the ghost leaderboard and the Community Goal leaderboard show them), at most 100 per call. Works before sign-in.
      *
      * Rejects with QuestError: `TooManyPlayers`, `LoadoutDisabled`.
      */

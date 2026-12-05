@@ -1163,6 +1163,7 @@ export const SCENARIOS = [
       const board = await ctx.call('GetGhostLeaderboard', 'arena');
       ctx.check(lastRequest(ctx).url.endsWith('/Ghost/leaderboard?pool=arena&page=1&limit=20'), 'leaderboard defaults, no partition');
       ctx.check(board.Items.length === 2 && board.Items[1].Name === null && board.Me.Place === 7 && board.Me.IsMe && board.HasMore, 'leaderboard mapped');
+      ctx.check(board.Items[0].UserId === 5001 && board.Me.UserId === 5007, 'ghost rows carry the UserId');
       await ctx.call('GetGhostLeaderboard', 'arena', 2, 50, 's 1');
       ctx.check(lastRequest(ctx).url.endsWith('&page=2&limit=50&partition=s%201'), 'past season requested');
 
@@ -1326,6 +1327,7 @@ export const SCENARIOS = [
       ctx.check(board.Items.length === 2 && board.Items[1].Name === null && board.Me.Place === 4 && board.Around.length === 3, 'leaderboard mapped');
       ctx.check(board.Items[0].Best === 1050000 && board.Me.Best === 750000 && board.Around[2].Best === 750000, 'leaderboard rows carry the best strike');
       ctx.check(board.Items[0].BestStrikeId === GOAL_STRIKE_ID && board.Items[1].BestStrikeId === null, 'rows name the best strike');
+      ctx.check(board.Items[0].UserId === 6001 && board.Me.UserId === 6004 && board.Around[1].UserId === 6003, 'goal rows carry the UserId');
       const strike = await ctx.call('GetCommunityGoalStrike', GOAL_ID, GOAL_STRIKE_ID);
       ctx.check(lastRequest(ctx).url === `${API}/CommunityGoal/goal/${GOAL_ID}/strike/${GOAL_STRIKE_ID}` && lastRequest(ctx).headers.Authorization === `Bearer ${JWT}`, 'strike url');
       ctx.check(strike.Accepted === 1050000 && strike.StrikeData === '{"build":["gauss","gauss"],"seed":42}' && strike.Name === 'Rival' && !strike.IsMe, 'strike mapped, data byte for byte');

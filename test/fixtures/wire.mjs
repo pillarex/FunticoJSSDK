@@ -425,7 +425,7 @@ export const GHOST_HISTORY = {
 };
 
 const ghostEntry = (Place, Name, Rating, IsMe = false) => ({
-  Place, Name, AvatarUrl: null, Rating, Wins: 3, Losses: 1, Draws: 0, GhostWins: 2, GhostLosses: 2, GhostDraws: 0, IsMe,
+  Place, UserId: 5000 + Place, Name, AvatarUrl: null, Rating, Wins: 3, Losses: 1, Draws: 0, GhostWins: 2, GhostLosses: 2, GhostDraws: 0, IsMe,
 });
 
 /** GET /Ghost/leaderboard: page 1 of 2 with the player ranked off-page. */
@@ -523,7 +523,7 @@ export const GOAL_ATTEMPT_RESULT = {
   AttemptsLeftToday: 0, ResetsAt: '2026-11-17T00:00:00Z',
 };
 
-const goalEntry = (Place, Name, Score, IsMe = false) => ({ Place, Name, AvatarUrl: null, Score, Contributed: Score, Best: Score / 2,
+const goalEntry = (Place, Name, Score, IsMe = false) => ({ Place, UserId: 6000 + Place, Name, AvatarUrl: null, Score, Contributed: Score, Best: Score / 2,
   BestStrikeId: Place === 1 ? GOAL_STRIKE_ID : null, Attempts: 3, IsMe });
 
 /** GET /CommunityGoal/goal/{id}/strike/{strikeId}: the leader's best strike with the game's data. */

@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 cf4aec1fd259) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 a74ac28b72a8) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 /**
@@ -1325,6 +1325,8 @@ export interface GhostHistory {
 export interface GhostLeaderboardEntry {
     /** 1-based place: trophies, then wins, high to low; 0 for a Me row that is not ranked yet. */
     Place: number;
+    /** The player's UserId: pass it to GetLoadouts to show what the player wears. */
+    UserId: number;
     Name: string | null;
     AvatarUrl: string | null;
     /** Season trophies: what the place is ranked by. Show this one. */
@@ -1705,6 +1707,8 @@ export interface GoalAttemptResult {
 }
 export interface CommunityGoalLeaderboardEntry {
     Place: number;
+    /** The player's UserId: pass it to GetLoadouts to show what the player wears. */
+    UserId: number;
     Name: string | null;
     AvatarUrl: string | null;
     Score: number;
@@ -2896,7 +2900,7 @@ export declare class FunticoSDK {
     GetCosmeticCatalog(): Promise<CosmeticCatalog>;
     /**
      * What other players wear (platform items in Worn, cosmetic codes in WornCodes), by UserId (as the
-     * Hall of Fame and leaderboards show them), at most 100 per call. Works before sign-in.
+     * Hall of Fame, the ghost leaderboard and the Community Goal leaderboard show them), at most 100 per call. Works before sign-in.
      *
      * Rejects with QuestError: `TooManyPlayers`, `LoadoutDisabled`.
      */
