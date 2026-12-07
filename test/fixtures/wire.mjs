@@ -660,6 +660,32 @@ export const QUESTS_STATE = {
   NewGrants: [QUEST_GRANT],
 };
 
+export const PURCHASE_ID = 'd3b7c1a2-5e4f-4a6b-9c8d-0e1f2a3b4c5d';
+
+/** One purchase: a delivered pack with a reward row, then sparse ones with nulls. */
+export const PURCHASE = {
+  PurchaseId: PURCHASE_ID, ProductKey: 'starter_pack', Status: 'Delivered', RunId: 'run-0001', Price: '100', BalanceAfter: '412.5', FailureReason: null,
+  Rewards: [{
+    Id: 'f2f2f2f2-0000-4000-8000-000000000001', Source: 'Purchase', RunId: 'purchase-0001', Key: 'iap_starter', Status: 'Delivered',
+    Items: [{ ItemId: 561, GameItemId: null, Name: 'Laser module', ImageUrl: null, Amount: 1 }],
+    CreatedAt: '2026-12-07T15:00:01Z', DeliveredAt: '2026-12-07T15:00:02Z', Delayed: false, RetryAt: null,
+  }],
+  CreatedAt: '2026-12-07T15:00:00Z', ChargedAt: '2026-12-07T15:00:01Z', DeliveredAt: '2026-12-07T15:00:02Z', RefundedAt: null,
+};
+
+/** GET /Purchases/products: a limited pack, an unpriced one with sparse fields. */
+export const PURCHASE_PRODUCTS = {
+  Products: [
+    {
+      Key: 'starter_pack', Name: 'Starter pack', Description: 'Three modules to begin with', ImageUrl: 'https://cdn/starter.png', Price: '100',
+      Currency: 'PLAYR', Available: true, MaxPerPlayer: 1, Purchased: 0, MaxPerRun: null, PurchasedThisRun: 0, GrantedByGame: false,
+      Rewards: [{ Type: 'Item', Amount: 1, ItemId: 561, Name: 'Laser module', ImageUrl: null, IsShard: true, Quantity: 5, RequiredStars: 0 }],
+    },
+    { Key: 'extra_reroll', Name: 'Extra reroll', Description: null, ImageUrl: null, Price: '5', Currency: 'PLAYR', Available: false, MaxPerPlayer: null, Purchased: 7, MaxPerRun: 3, PurchasedThisRun: 3, GrantedByGame: true, Rewards: [] },
+    { Key: 'big_pack', Name: null, Price: null, Currency: 'PLAYR', Available: false, MaxPerPlayer: null, Purchased: 2, Rewards: null },
+  ],
+};
+
 /** GET /Loadout: a paint worn, a banner cosmetic worn, a trail slot with nothing owned, a null entry; owned cosmetics. */
 export const LOADOUT = {
   Slots: [
@@ -798,6 +824,10 @@ export function defaultRoutes() {
     'POST /Quests/claim': json({ Grant: { ...QUEST_GRANT, QuestId: 'rank_hunter', State: 'Claimed', Title: null, Rewards: null, Delivery: null } }),
     'POST /Quests/ack': req => json({ Acknowledged: req.json.Ids.length }),
     'POST /Quests/fact': json({ Accepted: 1, Dropped: 1, Completed: ['daily_lasers'] }),
+    'GET /Purchases/products': json(PURCHASE_PRODUCTS),
+    'POST /Purchases/buy': json(PURCHASE),
+    'GET /Purchases/history': json({ Purchases: [PURCHASE, { PurchaseId: 'd3b7c1a2-0000-4000-8000-000000000002', Status: 'Refunded', Rewards: null, CreatedAt: '2026-12-06T10:00:00Z' }] }),
+    [`GET /Purchases/${PURCHASE_ID}`]: json(PURCHASE),
     'GET /Loadout': json(LOADOUT),
     'PUT /Loadout': req => json({ Slots: [{ Slot: req.json.Slot, ItemId: req.json.ItemId, Owned: [901], Code: req.json.Code ?? null, OwnedCodes: ['paint_pathfinder'] }] }),
     'POST /Loadout/players': req => json({ Players: [...req.json.UserIds.map(id => ({ UserId: id, Worn: id === 4242 ? { paint: 900 } : null, ...(id === 4242 ? { WornCodes: { banner: 'banner_vanguard' } } : {}) })), null] }),

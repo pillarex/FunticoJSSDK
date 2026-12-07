@@ -12,7 +12,7 @@ import {
   BALANCE, ROOM_A, ROOM_B, ROOM_C, ROOM_D, VOUCHERS, VOUCHERS_SPENT, LEADERS, TOURNAMENT_ID, TOURNAMENT_LEADERBOARD, TOURNAMENT_HISTORY,
   CAMPAIGN_LEVELS, SAVED_STATE, SAVED_SESSION, gameSession, GHOST_MATCH_ID, GHOST_POOLS, GHOST_MATCH, GHOST_REPORT, ghostRun,
   GOAL_CHAIN_KEY, GOAL_ID, NEXT_GOAL_ID, GOAL_ATTEMPT_ID, GOAL_ATTEMPT, GOAL_ATTEMPT_START, COMMUNITY_GOAL_LIVE, communityGoal,
-  COMMUNITY_GOAL_SETTLED, GOAL_STRIKE_ID, QUEST_GRANT_ID, QUEST_GRANT,
+  COMMUNITY_GOAL_SETTLED, GOAL_STRIKE_ID, QUEST_GRANT_ID, QUEST_GRANT, PURCHASE_ID, PURCHASE,
 } from './wire.mjs';
 
 const tokenConfig = (mod, extra) => config(mod, { userToken: PLATFORM_TOKEN, ...extra });
@@ -1578,6 +1578,108 @@ export const SCENARIOS = [
         await ctx.call(method, ...args);
         ctx.check(ctx.lastError()?.isQuestError === true && ctx.lastError()?.code === code && ctx.lastError()?.reportId === null, `${method}: ${code}`);
       }
+    },
+  },
+
+  // -------------------------------------------------------------------------------------------
+  {
+    name: 'In-app purchases: products, buy with a made or given id, settle, history, error codes carry the id',
+    async run(ctx) {
+      const { mod } = ctx;
+      await ctx.call('Initialize', config(mod));
+      await ctx.call('Authentication', PLATFORM_TOKEN);
+
+      const shop = await ctx.call('GetPurchaseProducts');
+      ctx.check(lastRequest(ctx).url === `${API}/Purchases/products` && lastRequest(ctx).headers.Authorization === `Bearer ${JWT}`, 'products url and token');
+      const [pack, reroll, big] = shop.Products;
+      ctx.check(pack.Price === '100' && pack.Currency === 'PLAYR' && pack.Available === true && pack.MaxPerPlayer === 1 && pack.Purchased === 0, 'product mapped');
+      ctx.check(pack.MaxPerRun === null && pack.PurchasedThisRun === 0 && pack.GrantedByGame === false, 'product without a per-run limit');
+      ctx.check(reroll.MaxPerRun === 3 && reroll.PurchasedThisRun === 3 && reroll.GrantedByGame === true && reroll.Available === false && reroll.Rewards.length === 0, 'per-run product mapped, may have no rewards');
+      ctx.check(pack.Rewards[0].ItemId === 561 && pack.Rewards[0].IsShard === true && pack.Rewards[0].Quantity === 5, 'product rewards reuse the campaign reward shape');
+      ctx.check(big.Price === null && big.Available === false && big.MaxPerPlayer === null && big.Name === '' && big.Description === null && big.Rewards.length === 0 && big.Purchased === 2,
+        'sparse product: null price, no limit, [] rewards');
+      ctx.check(big.MaxPerRun === null && big.PurchasedThisRun === 0 && big.GrantedByGame === false, 'sparse product: per-run fields default');
+
+      await ctx.call('GetPurchaseProducts', 'run:1/a b');
+      ctx.check(lastRequest(ctx).url === `${API}/Purchases/products?runId=${encodeURIComponent('run:1/a b')}`, 'run id is URL-encoded in the products query');
+      await ctx.call('GetPurchaseProducts', '');
+      ctx.check(lastRequest(ctx).url === `${API}/Purchases/products`, 'an empty run id counts as none');
+      await ctx.call('GetPurchaseProducts', null);
+      ctx.check(lastRequest(ctx).url === `${API}/Purchases/products`, 'no run id, no query');
+
+      const bought = await ctx.call('Purchase', 'starter_pack', PURCHASE_ID);
+      ctx.check(lastRequest(ctx).method === 'POST' && lastRequest(ctx).url === `${API}/Purchases/buy` && lastBody(ctx).ProductKey === 'starter_pack' && lastBody(ctx).PurchaseId === PURCHASE_ID, 'buy with a given id');
+      ctx.check(bought.PurchaseId === PURCHASE_ID && bought.Status === 'Delivered' && bought.Price === '100' && bought.BalanceAfter === '412.5' && bought.FailureReason === null, 'purchase mapped');
+      ctx.check(bought.RunId === 'run-0001' && !('RunId' in lastBody(ctx)), 'purchase RunId mapped; no RunId sent when none given');
+      await ctx.call('Purchase', 'extra_reroll', PURCHASE_ID, 'run-0001');
+      ctx.check(lastBody(ctx).RunId === 'run-0001' && lastBody(ctx).ProductKey === 'extra_reroll' && lastBody(ctx).PurchaseId === PURCHASE_ID, 'buy with a run id');
+      await ctx.call('Purchase', 'extra_reroll', null, '');
+      ctx.check(!('RunId' in lastBody(ctx)), 'an empty run id counts as none');
+      ctx.route('POST /Purchases/buy', json({ ...PURCHASE, RunId: null }));
+      ctx.check((await ctx.call('Purchase', 'starter_pack', PURCHASE_ID)).RunId === null, 'purchase RunId null stays null');
+      ctx.route('POST /Purchases/buy', json({ ...PURCHASE, RunId: undefined }));
+      ctx.check((await ctx.call('Purchase', 'starter_pack', PURCHASE_ID)).RunId === null, 'missing purchase RunId becomes null');
+      ctx.route('POST /Purchases/buy', json(PURCHASE));
+      ctx.check(bought.Rewards[0].Source === 'Purchase' && bought.Rewards[0].Items[0].Name === 'Laser module' && bought.ChargedAt !== null && bought.DeliveredAt !== null && bought.RefundedAt === null, 'purchase rewards use the recent-reward shape');
+
+      await ctx.call('Purchase', 'starter_pack');
+      ctx.check(/^[0-9a-f-]{36}$/.test(lastBody(ctx).PurchaseId), 'an id is made when none is passed');
+      await ctx.call('Purchase', 'starter_pack', '');
+      ctx.check(/^[0-9a-f-]{36}$/.test(lastBody(ctx).PurchaseId), 'an empty id counts as none');
+      const n = ctx.requests.length;
+      await ctx.call('Purchase', '');
+      ctx.check(ctx.lastError()?.isPurchaseError && ctx.lastError()?.code === mod.PurchaseErrorCode.ProductNotFound && /^[0-9a-f-]{36}$/.test(ctx.lastError()?.purchaseId), 'empty product key refused with an id');
+      ctx.expectRequests(n, 'empty product key makes no request');
+
+      const got = await ctx.call('GetPurchase', PURCHASE_ID);
+      ctx.check(lastRequest(ctx).method === 'GET' && lastRequest(ctx).url === `${API}/Purchases/${PURCHASE_ID}` && got.Status === 'Delivered', 'get purchase');
+      const odd = 'a b/c?d';
+      ctx.route(`GET /Purchases/${encodeURIComponent(odd)}`, json({ ...PURCHASE, PurchaseId: odd, Status: 'Delivering', Rewards: null, ChargedAt: null }));
+      const encoded = await ctx.call('GetPurchase', odd);
+      ctx.check(lastRequest(ctx).url === `${API}/Purchases/${encodeURIComponent(odd)}` && encoded.Rewards.length === 0 && encoded.ChargedAt === null, 'purchase id is URL-encoded, null Rewards becomes []');
+
+      const history = await ctx.call('GetPurchaseHistory');
+      ctx.check(lastRequest(ctx).url === `${API}/Purchases/history?limit=20`, 'default history limit');
+      ctx.check(history.Purchases.length === 2 && history.Purchases[1].Status === 'Refunded' && history.Purchases[1].Rewards.length === 0 &&
+        history.Purchases[1].Price === null && history.Purchases[1].ProductKey === '', 'history mapped, sparse entry defaulted');
+      ctx.check(history.Purchases[0].RunId === 'run-0001' && history.Purchases[1].RunId === null, 'history carries RunId, sparse entry null');
+      await ctx.call('GetPurchaseHistory', 500);
+      ctx.check(new URL(lastRequest(ctx).url).searchParams.get('limit') === '100', 'history limit clamped');
+      await ctx.call('GetPurchaseHistory', 0);
+      ctx.check(new URL(lastRequest(ctx).url).searchParams.get('limit') === '20', 'zero history limit falls back to 20');
+      ctx.route('GET /Purchases/history', json({}));
+      ctx.check((await ctx.call('GetPurchaseHistory')).Purchases.length === 0, 'missing Purchases becomes []');
+
+      // Every refusal of the contract keeps its code, and the id of the call travels with it.
+      const codes = ['ProductNotFound', 'ProductUnavailable', 'LimitReached', 'InsufficientFunds', 'KycRequired', 'NotLinked', 'ReloginRequired',
+        'PaymentPending', 'PaymentUnavailable', 'PurchaseIdReused', 'PlayerNotFound'];
+      for (const code of codes) {
+        ctx.route('POST /Purchases/buy', json({ Error: code, Message: 'No' }, 400));
+        await ctx.call('Purchase', 'starter_pack', PURCHASE_ID);
+        ctx.check(ctx.lastError()?.isPurchaseError === true && ctx.lastError()?.code === mod.PurchaseErrorCode[code] && ctx.lastError()?.purchaseId === PURCHASE_ID, `buy: ${code} carries the id`);
+      }
+      ctx.route('POST /Purchases/buy', text('Bad Gateway', 502));
+      await ctx.call('Purchase', 'starter_pack', PURCHASE_ID);
+      ctx.check(ctx.lastError()?.code === mod.PurchaseErrorCode.Unknown && ctx.lastError()?.purchaseId === PURCHASE_ID, 'buy: an unreadable answer is Unknown and carries the id');
+      ctx.route('POST /Purchases/buy', json({ Error: 'BrandNewCode', Message: 'Future' }, 400));
+      await ctx.call('Purchase', 'starter_pack', PURCHASE_ID);
+      ctx.check(ctx.lastError()?.code === mod.PurchaseErrorCode.Unknown, 'an unknown code is Unknown');
+      ctx.route('POST /Purchases/buy', networkError());
+      await ctx.call('Purchase', 'starter_pack', PURCHASE_ID);
+      ctx.check(ctx.lastError()?.isPurchaseError === true && ctx.lastError()?.code === mod.PurchaseErrorCode.Unknown && ctx.lastError()?.purchaseId === PURCHASE_ID, 'buy: a network error is Unknown and carries the id');
+      await ctx.call('Purchase', 'starter_pack');
+      ctx.check(ctx.lastError()?.isPurchaseError === true && /^[0-9a-f-]{36}$/.test(ctx.lastError()?.purchaseId) && ctx.lastError()?.purchaseId === lastBody(ctx).PurchaseId,
+        'the made id is the one that failed, and the one that was sent');
+
+      ctx.route(`GET /Purchases/${PURCHASE_ID}`, json({ Error: 'PurchaseNotFound', Message: 'No' }, 400));
+      await ctx.call('GetPurchase', PURCHASE_ID);
+      ctx.check(ctx.lastError()?.isPurchaseError === true && ctx.lastError()?.code === mod.PurchaseErrorCode.PurchaseNotFound && ctx.lastError()?.purchaseId === PURCHASE_ID, 'GetPurchase: PurchaseNotFound carries the id');
+      ctx.route('GET /Purchases/products', json({ Error: 'NotLinked', Message: 'No account' }, 400));
+      await ctx.call('GetPurchaseProducts');
+      ctx.check(ctx.lastError()?.isPurchaseError === true && ctx.lastError()?.code === mod.PurchaseErrorCode.NotLinked && ctx.lastError()?.purchaseId === null, 'products: NotLinked, no id');
+      ctx.route('GET /Purchases/history', text('oops', 500));
+      await ctx.call('GetPurchaseHistory');
+      ctx.check(ctx.lastError()?.code === mod.PurchaseErrorCode.Unknown && ctx.lastError()?.purchaseId === null, 'history: Unknown, no id');
     },
   },
 
