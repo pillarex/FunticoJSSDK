@@ -2051,6 +2051,8 @@ async GetPrizes(tournamentId: string): Promise<TournamentPrizesViewModel>
 - `ImageUrl` (`string`) - URL of the prize artwork. Load it yourself (an `<img>` element or your engine's loader).
 - `Amount` (`number`) - How many units of the prize this entry grants.
 - `Value_usd` (`number | null`) - Indicative worth in USD, for display. `null` when the platform did not supply one.
+- `PrizeType` (`string | null`, optional) - What the prize pays: `item`, `shard`, `lootpack`, `xp`, ... `null` when unknown.
+- `IsShard` (`boolean`, optional) - `true` when the prize pays `Amount` shards of the item, not whole copies. `ImageUrl` is the whole item's picture: draw `FUNTICO_SHARD_BADGE_DATA_URL` over it, as for campaign shard rewards.
 
 **Usage:**
 ```js
@@ -2662,7 +2664,25 @@ async GetCampaignLevels(useCache = true): Promise<CampaignLevelsViewModel>
 - `ItemId` (`number | null`, optional) - The platform item granted, when the reward is an item.
 - `RequiredStars` (`number`) - Minimum stars the completing run must earn for this reward to be granted.
 - `Name` (`string | null`, optional) - Display name, when configured.
-- `ImageUrl` (`string | null`, optional) - Artwork URL, when configured. Load it with your engine's own loader (or a plain `<img>`).
+- `ImageUrl` (`string | null`, optional) - Artwork URL, when configured. Load it with your engine's own loader (or a plain `<img>`). For shards it is the whole item's picture, as on funtico.com.
+- `IsShard` (`boolean`) - `true` when the reward is shards of the item (`ItemId`), not the item itself. 100 shards make one item. Draw the shard badge over `ImageUrl` (see below).
+- `Quantity` (`number | null`, optional) - How many the player gets, for display (for example `10` for 10 shards). `null` means `Amount`.
+
+**Shard rewards:** draw `FUNTICO_SHARD_BADGE_DATA_URL` (the Funtico shard badge, a 64x64 PNG data URL) in a corner of the reward's picture and show the count as `x{Quantity ?? Amount}`:
+
+```js
+import { FUNTICO_SHARD_BADGE_DATA_URL } from './funtico-sdk.mjs';
+
+const count = reward.Quantity ?? reward.Amount;
+card.innerHTML = `
+  <div class="reward-pic">
+    <img src="${reward.ImageUrl}" alt="">
+    ${reward.IsShard ? `<img class="shard-badge" src="${FUNTICO_SHARD_BADGE_DATA_URL}" alt="Shards">` : ''}
+    ${count > 1 ? `<span class="count">x${count}</span>` : ''}
+  </div>
+  <p>${reward.Name ?? ''}</p>`;
+// .reward-pic { position: relative } .shard-badge { position: absolute; top: 4px; left: 4px; width: 20px }
+```
 
 **Usage:**
 ```js
@@ -3079,8 +3099,9 @@ GetInventory(useCache = true, includeOtherItems = false): Promise<InventoryRespo
 - `ItemId` (`number`) - Funtico catalog id of the item, the same id prizes and entry fees refer to.
 - `GameItemId` (`string | null`) - Your game's own key for the item, as set in the item catalog.
 - `Name`, `Description`, `ImageUrl` - Display data from the catalog.
-- `Count` (`number`) - How many copies the player holds.
-- `UserItemIds` (`number[]`) - Ids of the individual copies.
+- `Count` (`number`) - How many copies the player holds; for a shard entry, how many shards.
+- `UserItemIds` (`number[]`) - Ids of the individual copies (or shards).
+- `IsShard` (`boolean`) - `true` when the entry is shards of the item, not whole copies (100 shards make one copy). Shards come as their own entry after the whole copies of the same item. Draw `FUNTICO_SHARD_BADGE_DATA_URL` over `ImageUrl`, as for campaign shard rewards.
 - `IsConsumable`, `IsInfinity`, `IsSellable` (`boolean`) - Catalog flags.
 - `IsGameItem` (`boolean`) - `true` when the item belongs to this game.
 - `Rarity` (`string | null`) - Rarity name from the catalog.
