@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 d11704f0f407) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 46b4810a6df9) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 /**
@@ -1548,8 +1548,12 @@ export interface CommunityGoalRewardDisplay {
     Name: string;
     /** Your game's own key for the entry (an item key, or a key for a random pool), as configured. Recognise entries by this, not by Name. May be null. */
     Code: string | null;
+    /** The whole item's picture, also for shards: draw {@link FUNTICO_SHARD_BADGE_DATA_URL} over it when `IsShard`. */
     ImageUrl: string | null;
+    /** How many to show (shards when `IsShard`). May be null. */
     Amount: number | null;
+    /** The entry is shards of the item, not whole copies. False on older servers. */
+    IsShard: boolean;
 }
 /**
  * Where a contributor's bracket rewards are, once the goal is settled. 'None': no bracket (or
@@ -3014,6 +3018,7 @@ export declare class FunticoSDK {
     private mapGoalAttempt;
     private mapClosedBy;
     private mapCommunityGoal;
+    private mapGoalBrackets;
     private throwCommunityGoalError;
     /**
      * Every board with the player's quests and progress, every metric's value, and NewGrants: completions

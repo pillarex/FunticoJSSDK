@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 d11704f0f407) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 46b4810a6df9) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 (function (root, factory) {
@@ -3426,15 +3426,21 @@ class FunticoSDK {
         return {
             ...wire, MilestonesPassed: wire.MilestonesPassed ?? [], ClosedAt: wire.ClosedAt ?? null, NextGoalId: wire.NextGoalId ?? null,
             StrikeCount: wire.StrikeCount ?? 0, ClosedBy: this.mapClosedBy(wire.ClosedBy),
-            Rewards: (wire.Rewards ?? []).map(bracket => ({
-                ...bracket,
-                Label: bracket.Label ?? null,
-                MaxPlace: bracket.MaxPlace ?? null,
-                MaxPercentile: bracket.MaxPercentile ?? null,
-                AnyContribution: bracket.AnyContribution ?? false,
-                Display: (bracket.Display ?? []).map(shown => ({ ...shown, Code: shown.Code ?? null, ImageUrl: shown.ImageUrl ?? null, Amount: shown.Amount ?? null }))
-            }))
+            Rewards: this.mapGoalBrackets(wire.Rewards),
+            Checkpoints: (wire.Checkpoints ?? []).map(c => ({ ...c, Label: c.Label ?? null, Rewards: this.mapGoalBrackets(c.Rewards) }))
         };
+    }
+    mapGoalBrackets(wire) {
+        return (wire ?? []).map(bracket => ({
+            ...bracket,
+            Label: bracket.Label ?? null,
+            MaxPlace: bracket.MaxPlace ?? null,
+            MaxPercentile: bracket.MaxPercentile ?? null,
+            AnyContribution: bracket.AnyContribution ?? false,
+            Display: (bracket.Display ?? []).map(shown => ({
+                ...shown, Code: shown.Code ?? null, ImageUrl: shown.ImageUrl ?? null, Amount: shown.Amount ?? null, IsShard: shown.IsShard === true
+            }))
+        }));
     }
     async throwCommunityGoalError(response, fallback) {
         const text = await response.text();
