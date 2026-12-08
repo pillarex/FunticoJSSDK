@@ -335,6 +335,15 @@ export const SCENARIOS = [
       ctx.route('POST /Rooms/end-room-sp', json({ Success: true }));
       await ctx.call('EndRoomSP', ROOM_A.id, 'sess-0004', 10, USER_ID);
       await ctx.call('GetCurrentSessionCollected_Client');
+
+      // Run stats ride with the result like the counts and reset once it is delivered.
+      await ctx.call('RecordStat_Client', 'blocksBroken', 40);
+      await ctx.call('RecordStat_Client', 'blocksBroken');
+      await ctx.call('SetStat_Client', 'bossesKilled', 2);
+      await ctx.call('RecordStat_Client', 'bad', 1.5);
+      await ctx.call('GetCurrentSessionStats_Client');
+      await ctx.call('EndRoomSP', ROOM_A.id, 'sess-0005', 10, USER_ID);
+      await ctx.call('GetCurrentSessionStats_Client');
     },
   },
 

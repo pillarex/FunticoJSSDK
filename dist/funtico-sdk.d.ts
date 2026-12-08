@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 a706b16774c3) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 d11704f0f407) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 /**
@@ -1511,6 +1511,23 @@ export interface CommunityGoal {
      * their final place matches, and only that one.
      */
     Rewards: CommunityGoalBracket[];
+    /**
+     * Reward points inside the goal, ascending by At. Each pays once, when CurrentValue first reaches
+     * At, to the players ranked at that moment (first matching bracket only). Empty when the goal has none.
+     */
+    Checkpoints: CommunityGoalCheckpoint[];
+}
+/** One checkpoint of a goal and the brackets it pays. */
+export interface CommunityGoalCheckpoint {
+    /** The goal value that reaches it. */
+    At: number;
+    /** The label set for it ("250K"), or null. */
+    Label: string | null;
+    /** CurrentValue has reached At: the checkpoint is paid, or being paid. */
+    Reached: boolean;
+    /** How much is still missing; 0 once reached. */
+    Left: number;
+    Rewards: CommunityGoalBracket[];
 }
 /** One reward bracket of a goal: who falls into it and what it pays, as configured for display. */
 export interface CommunityGoalBracket {
@@ -2246,6 +2263,7 @@ export declare class FunticoSDK {
     private currentClientSessionId;
     private currentClientSessionEvents;
     private currentClientSessionCollected;
+    private currentClientSessionStats;
     private practiceRunId;
     private activeCampaignAttempt;
     private isGuest;
@@ -2769,6 +2787,27 @@ export declare class FunticoSDK {
      */
     GetCurrentSessionCollected_Client(): Record<string, number>;
     private getCollectedPayload;
+    /**
+     * Adds to a stat of the current run, such as blocks broken or enemies killed. The stats are sent
+     * with the result by EndRoomSP and ResultTournament_Client, also when the run was lost, and a
+     * community goal fed by runs counts the stat it is set up for.
+     *
+     * @param key Your game's own name for the stat, for example "blocksBroken".
+     * @param amount How much to add; a whole number of 1 or more.
+     */
+    RecordStat_Client(key: string, amount?: number): void;
+    /**
+     * Sets a stat of the current run to a value, replacing what was recorded. Use it when your game
+     * keeps its own totals, or to restore the stats of a resumed run.
+     *
+     * @param key Your game's own name for the stat, for example "blocksBroken".
+     * @param value A whole number of 0 or more.
+     */
+    SetStat_Client(key: string, value: number): void;
+    /**
+     * Returns a copy of the current run's stats, by key.
+     */
+    GetCurrentSessionStats_Client(): Record<string, number>;
     /**
      * Fetches the items the player owns on the Funtico platform.
      *

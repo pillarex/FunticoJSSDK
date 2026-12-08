@@ -2,7 +2,7 @@
  * Funtico JS SDK v1.0.0
  *
  * GENERATED FILE - do not edit by hand.
- * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 a706b16774c3) + src/FunticoClient.ts (sha256 694498b0ae72).
+ * Source: upstream/phaser/FunticoPhaserSDK.ts (sha256 d11704f0f407) + src/FunticoClient.ts (sha256 694498b0ae72).
  * Regenerate with: npm run build
  */
 (function (root, factory) {
@@ -686,6 +686,7 @@ class FunticoSDK {
         this.currentClientSessionId = null; // Stored saveSessionId
         this.currentClientSessionEvents = [];
         this.currentClientSessionCollected = new Map();
+        this.currentClientSessionStats = new Map();
         // Id of the practice run CompletePractice is submitting; kept across a failed submit, so a retry
         // is the same run.
         this.practiceRunId = null;
@@ -1874,6 +1875,7 @@ class FunticoSDK {
             this.practiceRunId = null;
         }
         this.currentClientSessionCollected.clear();
+        this.currentClientSessionStats.clear();
         this.currentClientSessionEvents = [];
         return true;
     }
@@ -2499,12 +2501,14 @@ class FunticoSDK {
         this.currentClientSessionId = data.SaveSessionId;
         this.currentClientSessionEvents = []; // clean logs to record new events during resume
         this.currentClientSessionCollected.clear();
+        this.currentClientSessionStats.clear();
         return decryptedState;
     }
     async CreateSession_Client(json, gameType, eventId, saveSessionId) {
         // Before the first await: the run is already live, and a pickup must not be wiped when the
         // request returns.
         this.currentClientSessionCollected.clear();
+        this.currentClientSessionStats.clear();
         // Encrypt custom data before storing
         const userId = this.getSessionUserId();
         const encryptedData = await this.payloadSigner.EncryptSession(userId, json);
@@ -2569,6 +2573,7 @@ class FunticoSDK {
         this.activeClientSessionId = null;
         this.currentClientSessionId = null;
         this.currentClientSessionCollected.clear();
+        this.currentClientSessionStats.clear();
         this.currentClientSessionEvents = [];
     }
     RecordEvent_Client(eventInfo) {
@@ -2605,9 +2610,49 @@ class FunticoSDK {
     // Absent rather than empty when nothing was collected, so the payload of a game that does not
     // use this stays exactly as it was.
     getCollectedPayload() {
-        return this.currentClientSessionCollected.size > 0
-            ? { Collected: this.GetCurrentSessionCollected_Client() }
-            : {};
+        return {
+            ...(this.currentClientSessionCollected.size > 0 ? { Collected: this.GetCurrentSessionCollected_Client() } : {}),
+            ...(this.currentClientSessionStats.size > 0 ? { Stats: this.GetCurrentSessionStats_Client() } : {}),
+        };
+    }
+    /**
+     * Adds to a stat of the current run, such as blocks broken or enemies killed. The stats are sent
+     * with the result by EndRoomSP and ResultTournament_Client, also when the run was lost, and a
+     * community goal fed by runs counts the stat it is set up for.
+     *
+     * @param key Your game's own name for the stat, for example "blocksBroken".
+     * @param amount How much to add; a whole number of 1 or more.
+     */
+    RecordStat_Client(key, amount = 1) {
+        if (!key || !Number.isInteger(amount) || amount <= 0) {
+            console.error(`RecordStat_Client ignored an invalid call: key "${key}", amount ${amount}.`);
+            return;
+        }
+        this.currentClientSessionStats.set(key, (this.currentClientSessionStats.get(key) ?? 0) + amount);
+    }
+    /**
+     * Sets a stat of the current run to a value, replacing what was recorded. Use it when your game
+     * keeps its own totals, or to restore the stats of a resumed run.
+     *
+     * @param key Your game's own name for the stat, for example "blocksBroken".
+     * @param value A whole number of 0 or more.
+     */
+    SetStat_Client(key, value) {
+        if (!key || !Number.isInteger(value) || value < 0) {
+            console.error(`SetStat_Client ignored an invalid call: key "${key}", value ${value}.`);
+            return;
+        }
+        this.currentClientSessionStats.set(key, value);
+    }
+    /**
+     * Returns a copy of the current run's stats, by key.
+     */
+    GetCurrentSessionStats_Client() {
+        const stats = {};
+        this.currentClientSessionStats.forEach((value, key) => {
+            stats[key] = value;
+        });
+        return stats;
     }
     /* ================= Inventory Methods ================= */
     /**
